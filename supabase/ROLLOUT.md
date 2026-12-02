@@ -1,0 +1,12 @@
+# Doctor Plus rollout
+
+Do not point Render production at the redesign branch before these checks.
+
+1. Use a separate Supabase project with synthetic data and a separate Render staging service. Never copy identifiable patient records into a preview. Apply schema.sql, then redesign.sql. Provision a test doctor and a test administrator with a non-default password.
+2. Configure staging with its own SUPABASE_URL, server-only SUPABASE_SERVICE_ROLE_KEY and random SESSION_SECRET (32+ characters). Do not reuse production credentials. A missing database or a default administrator password must stop startup.
+3. Run the local suite (npm ci; npm run lint; npm run build; node scripts/test-admin.mjs; node scripts/test-booking-hours.mjs; node scripts/test-redesign-database.mjs). The last test uses a real disposable PostgreSQL engine with a local RPC shim, not hosted Supabase.
+4. Through the staging HTTPS site, test admin login, service/category editing, weekly and specific-date hours, anonymous booking, duplicate rejection and cancellation. Restart staging and verify the changes persist. Confirm the expected doctor assignments, service prices/durations, clinic contacts, photos and hours against approved clinic information. No admin, patient or backup data should appear in anonymous API responses.
+5. Before production cutover, rotate the previously exposed database service credential and session secret, revoke the old key, verify non-default admin credentials, and verify a recoverable backup. Do not put secrets, database exports or backup contents in Git or chat.
+6. Quiesce **all** writers including the old Render process (which rewrites whole tables). Take and verify baseline counts of doctors, bookings, patients, reviews and admins. Apply only redesign.sql to the existing database. Verify counts before and after. Old bookings without a duration block that doctor's date until staff establish the actual duration; do not guess or overwrite the original appointment.
+7. Only after staging, backup, and migration checks pass, merge the tested commit into main and deploy. Monitor HTTPS, admin sign-in, read-only catalogue, scheduling and database error rates. Do not create fake appointments in the live clinic.
+8. If cutover fails, stop writes and keep the database intact. Do not restart the old bulk-rewrite adapter on a database accepting redesigned bookings. Diagnose against a restored isolated backup; coordinate any production recovery so new bookings are not lost.
