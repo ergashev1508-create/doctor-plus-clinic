@@ -6,19 +6,19 @@ import path from "path";
 import { createServer as createViteServer } from "vite";
 import { fileURLToPath } from "url";
 import crypto from "crypto";
+import { validateService, overlaps } from './src/lib/services';
+import { BOOKING_TIMES, WEEKDAYS, fitsBookingHours, resolveHours } from './src/lib/booking-hours';
 import {
+  hashAdminPassword,
+  initDb,
+  readStore,
+  updateStore,
+  verifyAdminCredentials,
   type BookingRecord,
   type DoctorRecord,
   type NotificationRecord,
   type PatientRecord,
 } from "./src/lib/db.ts";
-import {
-  hashAdminPassword,
-  initStorage,
-  readStorage,
-  updateStorage,
-  verifyAdminCredentialsStorage,
-} from "./src/lib/storage.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -39,8 +39,8 @@ const BOOKING_STATUS = {
   CANCELLED: "Отменена",
 } as const;
 
-const ACTIVE_STATUSES = new Set<string>([BOOKING_STATUS.NEW, BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.COMPLETED]);
-const ALLOWED_BOOKING_STATUSES = new Set<string>(Object.values(BOOKING_STATUS));
+const ACTIVE_STATUSES = new Set([BOOKING_STATUS.NEW, BOOKING_STATUS.CONFIRMED, BOOKING_STATUS.COMPLETED]);
+const ALLOWED_BOOKING_STATUSES = new Set(Object.values(BOOKING_STATUS));
 const loginAttempts = new Map<string, { count: number; lockedUntil: number }>();
 
 function getClientKey(req: express.Request) {
@@ -76,8 +76,8 @@ function isBookingDateAllowed(date: string) {
   return selected >= today && selected <= latest;
 }
 
-async function ensureDoctorExists(doctorId: string) {
-  return (await readStorage()).doctors.find((doctor) => doctor.id === doctorId) || null;
+function ensureDoctorExists(doctorId: string) {
+  return readStore().doctors.find((doctor) => doctor.id === doctorId) || null;
 }
 
 function recordFailedLogin(key: string) {
@@ -143,7 +143,7 @@ function validateDoctorPayload(payload: unknown, existingId?: string): { ok: tru
 }
 
 async function startServer() {
-  await initStorage();
+  initDb();
 
   const app = express();
   const server = http.createServer(app);
@@ -175,15 +175,59 @@ async function startServer() {
     res.json({ status: "ok", timestamp: new Date().toISOString() });
   });
 
-  app.get("/api/doctors", async (_req, res) => {
-    const doctors = (await readStorage()).doctors
-      .slice()
+  app.get("/api/doctors", (_req, res) => {
+    const store = readStore();
+    const counts = new Map<string, number>();
+    for (const review of store.reviews) {
+      if (review.doctorId) counts.set(review.doctorId, (counts.get(review.doctorId) ?? 0) + 1);
+    }
+    const doctors = store.doctors
+      .map(doctor => ({ ...doctor, reviewCount: counts.get(doctor.id) ?? 0 }))
       .sort((a, b) => b.rating - a.rating || a.name.localeCompare(b.name));
     res.json(doctors);
   });
 
-  app.get("/api/reviews", async (_req, res) => {
-    const store = await readStorage();
+  app.get('/api/services', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(readStore().services.filter(service => service.visible));
+  });
+
+  app.get('/api/admin/services', requireAdmin, (_req, res) => {
+    const store = readStore();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(store.services.map(service => ({ ...service, upcomingAppointments: store.bookings.filter(booking =>
+      (booking.serviceId === service.id || (!booking.serviceId && booking.service === service.name)) &&
+      booking.appointmentDate >= new Date().toISOString().slice(0, 10) && ACTIVE_STATUSES.has(booking.status)
+    ).length })));
+  });
+
+  app.post('/api/admin/services', requireAdmin, (req, res) => {
+    try {
+      const store = readStore();
+      const service = validateService(req.body, store.doctors.map(doctor => doctor.id));
+      service.id = crypto.randomUUID();
+      service.revision = 1;
+      updateStore(draft => { draft.services.push(service); });
+      res.status(201).json(service);
+    } catch (error) { res.status(400).json({ error: (error as Error).message }); }
+  });
+
+  app.patch('/api/admin/services/:id', requireAdmin, (req, res) => {
+    const store = readStore();
+    const existing = store.services.find(service => service.id === req.params.id);
+    if (!existing) { res.status(404).json({ error: 'Service not found' }); return; }
+    if (req.body.revision !== existing.revision) { res.status(409).json({ error: 'Service changed by another administrator. Reload and try again.' }); return; }
+    try {
+      const service = validateService({ doctorIds: [], ...existing, ...req.body, id: existing.id }, store.doctors.map(doctor => doctor.id));
+      if (service.amount === existing.amount) service.price = existing.price;
+      service.revision = existing.revision + 1;
+      updateStore(draft => { draft.services[draft.services.findIndex(item => item.id === service.id)] = service; });
+      res.json(service);
+    } catch (error) { res.status(400).json({ error: (error as Error).message }); }
+  });
+
+  app.get("/api/reviews", (_req, res) => {
+    const store = readStore();
     const reviews = store.reviews
       .slice()
       .sort((a, b) => b.date.localeCompare(a.date))
@@ -195,7 +239,7 @@ async function startServer() {
     res.json(reviews);
   });
 
-  app.post("/api/reviews", async (req, res) => {
+  app.post("/api/reviews", (req, res) => {
     const author = cleanText(req.body?.author);
     const text = cleanText(req.body?.text);
     const rating = Number(req.body?.rating || 0);
@@ -216,12 +260,12 @@ async function startServer() {
       return;
     }
 
-    if (doctorId && !(await ensureDoctorExists(doctorId))) {
+    if (doctorId && !ensureDoctorExists(doctorId)) {
       res.status(400).json({ error: "Selected doctor for the review was not found." });
       return;
     }
 
-    const review = await updateStorage((store) => {
+    const review = updateStore((store) => {
       const item = {
         id: crypto.randomUUID(),
         author,
@@ -238,33 +282,68 @@ async function startServer() {
     res.status(201).json(review);
   });
 
-  app.get("/api/availability", async (req, res) => {
+  app.get('/api/admin/booking-hours', requireAdmin, (req, res) => {
+    const doctorId = cleanText(req.query.doctorId);
+    const day = cleanText(req.query.day);
+    const store = readStore();
+    if (!store.doctors.some(doctor => doctor.id === doctorId) || (!WEEKDAYS.includes(day) && !isValidDate(day))) {
+      return res.status(400).json({ error: 'Выберите специалиста и день.' });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ ...resolveHours(store.bookingHours, doctorId, day), customized: store.bookingHours.some(rule => rule.doctorId === doctorId && rule.day === day) });
+  });
+
+  app.patch('/api/admin/booking-hours', requireAdmin, (req, res) => {
+    const doctorId = cleanText(req.body?.doctorId);
+    const day = cleanText(req.body?.day);
+    const { enabled, slots, reset } = req.body ?? {};
+    const store = readStore();
+    if (!store.doctors.some(doctor => doctor.id === doctorId) || (!WEEKDAYS.includes(day) && !isValidDate(day)) ||
+      (reset !== true && (typeof enabled !== 'boolean' || !Array.isArray(slots) || slots.length > BOOKING_TIMES.length || !slots.every(slot => BOOKING_TIMES.includes(slot))))) {
+      return res.status(400).json({ error: 'Некорректные параметры графика.' });
+    }
+    const result = updateStore(draft => {
+      draft.bookingHours = draft.bookingHours.filter(rule => rule.doctorId !== doctorId || rule.day !== day);
+      if (reset !== true) draft.bookingHours.push({ doctorId, day, enabled, slots: BOOKING_TIMES.filter(slot => slots.includes(slot)) });
+      return resolveHours(draft.bookingHours, doctorId, day);
+    });
+    return res.json({ ...result, customized: reset !== true });
+  });
+
+  app.get("/api/availability", (req, res) => {
     const doctorId = cleanText(req.query.doctorId);
     const date = cleanText(req.query.date);
     const time = cleanText(req.query.time);
 
-    if (!doctorId || !date || !time) {
+    if (!doctorId || !date) {
       res.status(400).json({ error: "Missing availability parameters" });
       return;
     }
 
-    if (!(await ensureDoctorExists(doctorId)) || !isValidDate(date) || !isValidTime(time)) {
+    const store = readStore();
+    if (!store.doctors.some(doctor => doctor.id === doctorId) || !isBookingDateAllowed(date) || (time && !isValidTime(time))) {
       res.status(400).json({ error: "Invalid availability parameters" });
       return;
     }
 
-    const taken = (await readStorage()).bookings.some(
+    res.setHeader('Cache-Control', 'no-store');
+    const service = store.services.find(item => item.id === req.query.serviceId);
+    if (!service || !service.visible || !service.bookable || !service.doctorIds?.includes(doctorId) || store.settings.online_booking_enabled === 'false') {
+      res.json(time ? { available: false } : { slots: [] }); return;
+    }
+    const hours = resolveHours(store.bookingHours, doctorId, date);
+    const isAvailable = (slot: string) => fitsBookingHours(hours, slot, service.durationMinutes) && !store.bookings.some(
       (booking) =>
         booking.doctorId === doctorId &&
         booking.appointmentDate === date &&
-        booking.appointmentTime === time &&
+        overlaps(slot, service.durationMinutes, booking.appointmentTime, booking.durationMinutes || 30) &&
         ACTIVE_STATUSES.has(booking.status)
     );
 
-    res.json({ available: !taken });
+    res.json(time ? { available: isAvailable(time) } : { slots: BOOKING_TIMES.filter(isAvailable) });
   });
 
-  app.post("/api/appointments", async (req, res) => {
+  app.post("/api/appointments", (req, res) => {
     const doctorId = cleanText(req.body?.doctorId);
     const patientName = cleanText(req.body?.patientName);
     const patientLastName = cleanText(req.body?.patientLastName);
@@ -272,9 +351,7 @@ async function startServer() {
     const patientNotes = cleanText(req.body?.patientNotes);
     const date = cleanText(req.body?.date);
     const time = cleanText(req.body?.time);
-    const serviceName = cleanText(req.body?.serviceName) || "Консультация";
-    const rawServicePrice = Number(req.body?.servicePrice);
-    const servicePrice = Number.isFinite(rawServicePrice) && rawServicePrice >= 0 ? rawServicePrice : 0;
+    const serviceId = cleanText(req.body?.serviceId);
 
     if (!doctorId || !patientName || !patientLastName || !patientPhone || !date || !time) {
       res.status(400).json({ error: "Please fill in all required appointment fields." });
@@ -306,18 +383,29 @@ async function startServer() {
       return;
     }
 
-    const store = await readStorage();
+    const store = readStore();
     const doctor = store.doctors.find((item) => item.id === doctorId);
     if (!doctor) {
       res.status(404).json({ error: "Selected doctor was not found." });
       return;
     }
 
+    const service = store.services.find(item => item.id === serviceId);
+    if (!service || !service.visible || !service.bookable || store.settings.online_booking_enabled === 'false') {
+      res.status(409).json({ error: 'This service is currently unavailable for online booking.' }); return;
+    }
+    if (!service.doctorIds?.includes(doctorId)) { res.status(400).json({ error: 'This doctor does not provide the selected service.' }); return; }
+    if (!fitsBookingHours(resolveHours(store.bookingHours, doctorId, date), time, service.durationMinutes)) {
+      res.status(409).json({ error: 'Это время недоступно. Выберите другое время.' }); return;
+    }
+    const serviceName = service.name;
+    const servicePrice = service.amount ?? 0;
+
     const conflict = store.bookings.some(
       (booking) =>
         booking.doctorId === doctorId &&
         booking.appointmentDate === date &&
-        booking.appointmentTime === time &&
+        overlaps(time, service.durationMinutes, booking.appointmentTime, booking.durationMinutes || 30) &&
         ACTIVE_STATUSES.has(booking.status)
     );
 
@@ -330,8 +418,10 @@ async function startServer() {
     const bookingId = crypto.randomUUID();
     const patientId = `p_${patientPhone.replace(/\D/g, "")}`;
 
-    await updateStorage((draft) => {
+    updateStore((draft) => {
       const booking: BookingRecord = {
+        serviceId: service.id,
+        durationMinutes: service.durationMinutes,
         id: bookingId,
         doctorId,
         patientFirstName: patientName,
@@ -379,7 +469,7 @@ async function startServer() {
     res.status(201).json({ id: bookingId, status: "success" });
   });
 
-  app.post("/api/auth/login", async (req: AdminRequest, res) => {
+  app.post("/api/auth/login", (req: AdminRequest, res) => {
     const username = cleanText(req.body?.username);
     const password = String(req.body?.password || "");
     const clientKey = getClientKey(req);
@@ -395,7 +485,7 @@ async function startServer() {
       return;
     }
 
-    const admin = await verifyAdminCredentialsStorage(username, password);
+    const admin = verifyAdminCredentials(username, password);
     if (!admin) {
       recordFailedLogin(clientKey);
       res.status(401).json({ error: "Invalid username or password." });
@@ -407,7 +497,7 @@ async function startServer() {
     req.session.adminUserId = admin.id;
     req.session.adminUsername = admin.username;
 
-    await updateStorage((store) => {
+    updateStore((store) => {
       const existing = store.adminUsers.find((item) => item.id === admin.id);
       if (existing) {
         existing.lastLogin = new Date().toISOString();
@@ -446,7 +536,7 @@ async function startServer() {
     });
   });
 
-  app.post("/api/admin/password", requireAdmin, async (req: AdminRequest, res) => {
+  app.post("/api/admin/password", requireAdmin, (req: AdminRequest, res) => {
     const currentPassword = String(req.body?.currentPassword || "");
     const newPassword = String(req.body?.newPassword || "");
 
@@ -460,13 +550,13 @@ async function startServer() {
       return;
     }
 
-    const admin = await verifyAdminCredentialsStorage(req.session.adminUsername || "", currentPassword);
+    const admin = verifyAdminCredentials(req.session.adminUsername || "", currentPassword);
     if (!admin) {
       res.status(401).json({ error: "Current password is incorrect." });
       return;
     }
 
-    await updateStorage((store) => {
+    updateStore((store) => {
       const existing = store.adminUsers.find((item) => item.id === req.session.adminUserId);
       if (existing) {
         existing.passwordHash = hashAdminPassword(newPassword);
@@ -476,20 +566,20 @@ async function startServer() {
     res.json({ success: true });
   });
 
-  app.get("/api/admin/backup", requireAdmin, async (_req, res) => {
-    const store = await readStorage();
+  app.get("/api/admin/backup", requireAdmin, (_req, res) => {
+    const store = readStore();
     res.setHeader("Content-Type", "application/json");
     res.setHeader("Content-Disposition", `attachment; filename=\"clinic-backup-${new Date().toISOString().slice(0, 10)}.json\"`);
     res.send(JSON.stringify(store, null, 2));
   });
 
-  app.post("/api/admin/seed", requireAdmin, async (_req, res) => {
-    await initStorage();
+  app.post("/api/admin/seed", requireAdmin, (_req, res) => {
+    initDb();
     res.json({ success: true });
   });
 
-  app.get("/api/admin/stats", requireAdmin, async (_req, res) => {
-    const store = await readStorage();
+  app.get("/api/admin/stats", requireAdmin, (_req, res) => {
+    const store = readStore();
     const today = new Date().toISOString().split("T")[0];
     const weekStart = new Date();
     weekStart.setDate(weekStart.getDate() - weekStart.getDay());
@@ -511,45 +601,45 @@ async function startServer() {
     });
   });
 
-  app.get("/api/admin/doctors", requireAdmin, async (_req, res) => {
-    res.json((await readStorage()).doctors);
+  app.get("/api/admin/doctors", requireAdmin, (_req, res) => {
+    res.json(readStore().doctors);
   });
 
-  app.post("/api/admin/doctors", requireAdmin, async (req, res) => {
+  app.post("/api/admin/doctors", requireAdmin, (req, res) => {
     const parsed = validateDoctorPayload(req.body);
-    if (parsed.ok === false) {
+    if (!parsed.ok) {
       res.status(400).json({ error: parsed.error });
       return;
     }
 
-    const existing = await ensureDoctorExists(parsed.value.id);
+    const existing = ensureDoctorExists(parsed.value.id);
     if (existing) {
       res.status(409).json({ error: "A doctor with this id already exists." });
       return;
     }
 
-    await updateStorage((store) => {
+    updateStore((store) => {
       store.doctors.push(parsed.value);
     });
 
     res.status(201).json(parsed.value);
   });
 
-  app.patch("/api/admin/doctors/:id", requireAdmin, async (req, res) => {
+  app.patch("/api/admin/doctors/:id", requireAdmin, (req, res) => {
     const id = cleanText(req.params.id);
-    const existing = await ensureDoctorExists(id);
+    const existing = ensureDoctorExists(id);
     if (!existing) {
       res.status(404).json({ error: "Doctor not found." });
       return;
     }
 
     const parsed = validateDoctorPayload({ ...existing, ...req.body }, id);
-    if (parsed.ok === false) {
+    if (!parsed.ok) {
       res.status(400).json({ error: parsed.error });
       return;
     }
 
-    await updateStorage((store) => {
+    updateStore((store) => {
       const doctor = store.doctors.find((item) => item.id === id);
       if (doctor) {
         Object.assign(doctor, parsed.value);
@@ -559,9 +649,9 @@ async function startServer() {
     res.json(parsed.value);
   });
 
-  app.delete("/api/admin/doctors/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/admin/doctors/:id", requireAdmin, (req, res) => {
     const id = cleanText(req.params.id);
-    const store = await readStorage();
+    const store = readStore();
     const doctor = store.doctors.find((item) => item.id === id);
     if (!doctor) {
       res.status(404).json({ error: "Doctor not found." });
@@ -574,7 +664,7 @@ async function startServer() {
       return;
     }
 
-    await updateStorage((draft) => {
+    updateStore((draft) => {
       draft.doctors = draft.doctors.filter((item) => item.id !== id);
       draft.reviews = draft.reviews.filter((review) => review.doctorId !== id);
     });
@@ -582,8 +672,8 @@ async function startServer() {
     res.json({ success: true });
   });
 
-  app.get("/api/admin/appointments", requireAdmin, async (_req, res) => {
-    const appointments = (await readStorage()).bookings
+  app.get("/api/admin/appointments", requireAdmin, (_req, res) => {
+    const appointments = readStore().bookings
       .slice()
       .sort((a, b) => {
         const dateSort = b.appointmentDate.localeCompare(a.appointmentDate);
@@ -592,24 +682,24 @@ async function startServer() {
     res.json(appointments);
   });
 
-  app.get("/api/admin/logs", requireAdmin, async (_req, res) => {
-    const logs = (await readStorage()).notifications
+  app.get("/api/admin/logs", requireAdmin, (_req, res) => {
+    const logs = readStore().notifications
       .slice()
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, 100);
     res.json(logs);
   });
 
-  app.get("/api/admin/patients", requireAdmin, async (_req, res) => {
-    const patients = (await readStorage()).patients
+  app.get("/api/admin/patients", requireAdmin, (_req, res) => {
+    const patients = readStore().patients
       .slice()
       .sort((a, b) => (b.lastVisitDate || "").localeCompare(a.lastVisitDate || ""));
     res.json(patients);
   });
 
-  app.get("/api/admin/revenue", requireAdmin, async (_req, res) => {
+  app.get("/api/admin/revenue", requireAdmin, (_req, res) => {
     const revenueByDate = new Map<string, number>();
-    for (const booking of (await readStorage()).bookings) {
+    for (const booking of readStore().bookings) {
       if (booking.status === BOOKING_STATUS.CANCELLED) continue;
       revenueByDate.set(booking.appointmentDate, (revenueByDate.get(booking.appointmentDate) || 0) + booking.price);
     }
@@ -622,8 +712,8 @@ async function startServer() {
     res.json(rows);
   });
 
-  app.patch("/api/admin/notifications/read-all", requireAdmin, async (_req, res) => {
-    await updateStorage((store) => {
+  app.patch("/api/admin/notifications/read-all", requireAdmin, (_req, res) => {
+    updateStore((store) => {
       for (const notification of store.notifications) {
         notification.isRead = true;
       }
@@ -631,7 +721,7 @@ async function startServer() {
     res.json({ success: true });
   });
 
-  app.patch("/api/admin/appointments/:id/status", requireAdmin, async (req, res) => {
+  app.patch("/api/admin/appointments/:id/status", requireAdmin, (req, res) => {
     const id = cleanText(req.params.id);
     const status = cleanText(req.body?.status);
 
@@ -641,7 +731,7 @@ async function startServer() {
     }
 
     let updated = false;
-    await updateStorage((store) => {
+    updateStore((store) => {
       const booking = store.bookings.find((item) => item.id === id);
       if (booking) {
         booking.status = status;
@@ -657,9 +747,9 @@ async function startServer() {
     res.json({ success: true });
   });
 
-  app.delete("/api/admin/appointments/:id", requireAdmin, async (req, res) => {
+  app.delete("/api/admin/appointments/:id", requireAdmin, (req, res) => {
     const id = cleanText(req.params.id);
-    const store = await readStorage();
+    const store = readStore();
     const exists = store.bookings.some((item) => item.id === id);
 
     if (!exists) {
@@ -667,7 +757,7 @@ async function startServer() {
       return;
     }
 
-    await updateStorage((draft) => {
+    updateStore((draft) => {
       draft.bookings = draft.bookings.filter((item) => item.id !== id);
       draft.notifications = draft.notifications.filter((item) => item.bookingId !== id);
     });
@@ -689,7 +779,7 @@ async function startServer() {
     });
   }
 
-  server.listen(PORT, "0.0.0.0", () => {
+  server.listen(PORT, process.env.HOST || "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
 }

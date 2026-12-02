@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../../lib/api';
+import { AdminServices } from './AdminServices';
+import { AdminBookingHours } from './AdminBookingHours';
 import { cn } from '../../lib/utils';
 import {
   AlertCircle,
@@ -34,7 +36,12 @@ const STATUS_STYLES: Record<string, string> = {
   'Отменена': 'bg-rose-50 text-rose-700 border-rose-200',
 };
 
+const SCHEDULE_TIMES = Array.from({ length: 21 }, (_, index) =>
+  `${String(8 + Math.floor(index / 2)).padStart(2, '0')}:${index % 2 === 0 ? '00' : '30'}`
+);
+
 const TAB_META = [
+  { id: 'services', label: 'Услуги и категории', icon: Briefcase, description: 'Каталог и доступность записи' },
   { id: 'appointments', label: 'Записи', icon: Calendar, description: 'Онлайн-записи и подтверждение приёмов' },
   { id: 'schedule', label: 'Расписание', icon: Clock, description: 'Нагрузка врачей на сегодня' },
   { id: 'patients', label: 'Пациенты', icon: Users, description: 'База пациентов и история обращений' },
@@ -43,11 +50,7 @@ const TAB_META = [
   { id: 'settings', label: 'Настройки', icon: Filter, description: 'Безопасность и сервисные действия' },
 ] as const;
 
-const ADMIN_PAGE_SIZE = 20;
-
 export const AdminDashboard: React.FC = () => {
-  const scheduleScrollRef = useRef<HTMLDivElement | null>(null);
-  const scheduleTableScrollRef = useRef<HTMLDivElement | null>(null);
   const [activeTab, setActiveTab] = useState('appointments');
   const [stats, setStats] = useState<any>(null);
   const [appointments, setAppointments] = useState<any[]>([]);
@@ -55,6 +58,10 @@ export const AdminDashboard: React.FC = () => {
   const [patients, setPatients] = useState<any[]>([]);
   const [revenueData, setRevenueData] = useState<any[]>([]);
   const [doctors, setDoctors] = useState<any[]>([]);
+  const scheduleColumns = `96px${doctors.length ? ` repeat(${doctors.length}, minmax(180px, 1fr))` : ''}`;
+  const scheduleMinWidth = 96 + doctors.length * 180;
+  const scheduleTopScroll = React.useRef<HTMLDivElement>(null);
+  const scheduleGridScroll = React.useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [seedProgress, setSeedProgress] = useState<'idle' | 'running' | 'success' | 'error'>('idle');
@@ -68,8 +75,6 @@ export const AdminDashboard: React.FC = () => {
   const [doctorFilter, setDoctorFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [dateFilter, setDateFilter] = useState('');
-  const [appointmentsPage, setAppointmentsPage] = useState(1);
-  const [patientsPage, setPatientsPage] = useState(1);
 
   useEffect(() => {
     fetchData();
@@ -125,117 +130,8 @@ export const AdminDashboard: React.FC = () => {
     });
   }, [appointments, searchTerm, doctorFilter, statusFilter, dateFilter]);
 
-  const filteredPatients = useMemo(() => {
-    const query = searchTerm.toLowerCase();
-    return patients.filter((patient) => {
-      const fullName = `${patient.firstName} ${patient.lastName}`.toLowerCase();
-      return fullName.includes(query) || patient.phone.includes(searchTerm);
-    });
-  }, [patients, searchTerm]);
-
-  useEffect(() => {
-    setAppointmentsPage(1);
-  }, [searchTerm, doctorFilter, statusFilter, dateFilter]);
-
-  useEffect(() => {
-    setPatientsPage(1);
-  }, [searchTerm]);
-
-  const appointmentsPageCount = Math.max(1, Math.ceil(filteredAppointments.length / ADMIN_PAGE_SIZE));
-  const patientsPageCount = Math.max(1, Math.ceil(filteredPatients.length / ADMIN_PAGE_SIZE));
-  const paginatedAppointments = filteredAppointments.slice(
-    (appointmentsPage - 1) * ADMIN_PAGE_SIZE,
-    appointmentsPage * ADMIN_PAGE_SIZE
-  );
-  const paginatedPatients = filteredPatients.slice(
-    (patientsPage - 1) * ADMIN_PAGE_SIZE,
-    patientsPage * ADMIN_PAGE_SIZE
-  );
-
-  const scheduleTimes = [
-    '09:00',
-    '09:30',
-    '10:00',
-    '10:30',
-    '11:00',
-    '11:30',
-    '12:00',
-    '12:30',
-    '13:00',
-    '13:30',
-    '14:00',
-    '14:30',
-    '15:00',
-    '15:30',
-    '16:00',
-    '16:30',
-    '17:00',
-    '17:30',
-    '18:00',
-  ];
-  const todayDateKey = new Date().toISOString().split('T')[0];
-  const scheduleGridWidth = Math.max(1020, 120 + doctors.length * 200);
-  const getAppointmentsForScheduleSlot = (doctorId: string, time: string) => {
-    return appointments
-      .filter(
-        (appointment) =>
-          appointment.doctorId === doctorId &&
-          appointment.appointmentDate === todayDateKey &&
-          appointment.appointmentTime === time &&
-          appointment.status !== 'ÐžÑ‚Ð¼ÐµÐ½ÐµÐ½Ð°'
-      )
-      .sort((a, b) => a.appointmentTime.localeCompare(b.appointmentTime));
-  };
-
-  const syncScheduleScroll = (
-    event: React.UIEvent<HTMLDivElement>,
-    targetRef: React.RefObject<HTMLDivElement | null>
-  ) => {
-    if (targetRef.current) {
-      targetRef.current.scrollLeft = event.currentTarget.scrollLeft;
-    }
-  };
-
   const activeTabMeta = TAB_META.find((tab) => tab.id === activeTab) || TAB_META[0];
   const unreadCount = logs.filter((log) => !log.isRead).length;
-  const renderPagination = (
-    totalItems: number,
-    currentPage: number,
-    pageCount: number,
-    onPageChange: (page: number) => void
-  ) => {
-    if (totalItems <= ADMIN_PAGE_SIZE) return null;
-
-    const firstItem = (currentPage - 1) * ADMIN_PAGE_SIZE + 1;
-    const lastItem = Math.min(currentPage * ADMIN_PAGE_SIZE, totalItems);
-
-    return (
-      <div className="flex flex-col gap-3 border-t border-slate-100 px-6 py-5 text-sm text-slate-500 md:flex-row md:items-center md:justify-between">
-        <span className="font-semibold">
-          Показано {firstItem}-{lastItem} из {totalItems}
-        </span>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => onPageChange(Math.max(1, currentPage - 1))}
-            disabled={currentPage === 1}
-            className="rounded-xl border border-slate-200 px-4 py-2 font-bold text-slate-700 transition-all hover:border-[#5AACE6] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Назад
-          </button>
-          <span className="rounded-xl bg-slate-50 px-4 py-2 font-black text-slate-700">
-            {currentPage} / {pageCount}
-          </span>
-          <button
-            onClick={() => onPageChange(Math.min(pageCount, currentPage + 1))}
-            disabled={currentPage === pageCount}
-            className="rounded-xl border border-slate-200 px-4 py-2 font-bold text-slate-700 transition-all hover:border-[#5AACE6] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Вперёд
-          </button>
-        </div>
-      </div>
-    );
-  };
 
   const updateStatus = async (id: string, status: string) => {
     await api.updateAppointmentStatus(id, status);
@@ -507,6 +403,7 @@ export const AdminDashboard: React.FC = () => {
               ))}
             </section>
 
+            {activeTab === 'services' && <AdminServices doctors={doctors} />}
             {activeTab === 'appointments' && (
               <section className="space-y-6">
                 <div className="rounded-[2rem] bg-white border border-slate-100 shadow-sm p-6">
@@ -577,6 +474,7 @@ export const AdminDashboard: React.FC = () => {
                         <tr className="text-left text-[11px] uppercase tracking-[0.2em]">
                           <th className="px-6 py-5">Дата и время</th>
                           <th className="px-6 py-5">Пациент</th>
+                          <th scope="col" className="px-6 py-5">Услуга</th>
                           <th className="px-6 py-5">Контакты</th>
                           <th className="px-6 py-5">Специалист</th>
                           <th className="px-6 py-5">Статус</th>
@@ -584,7 +482,7 @@ export const AdminDashboard: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody>
-                        {paginatedAppointments.map((appointment) => (
+                        {filteredAppointments.map((appointment) => (
                           <tr key={appointment.id} className="border-t border-slate-100 align-top hover:bg-slate-50/70 transition-colors">
                             <td className="px-6 py-5">
                               <p className="font-black">{appointment.appointmentDate}</p>
@@ -593,6 +491,9 @@ export const AdminDashboard: React.FC = () => {
                             <td className="px-6 py-5">
                               <p className="font-black uppercase">{appointment.patientFirstName} {appointment.patientLastName}</p>
                               <p className="text-sm text-slate-500 mt-2 max-w-xs">{appointment.notes || 'Без комментария'}</p>
+                            </td>
+                            <td className="min-w-40 px-6 py-5 text-sm font-semibold text-[#1f6fb2] [overflow-wrap:anywhere]">
+                              {appointment.service?.trim() || 'Не указана'}
                             </td>
                             <td className="px-6 py-5">
                               <span className="inline-flex rounded-full bg-slate-100 px-4 py-2 text-sm font-bold text-slate-700">
@@ -637,58 +538,62 @@ export const AdminDashboard: React.FC = () => {
                   {filteredAppointments.length === 0 && (
                     <div className="px-6 py-16 text-center text-slate-400 font-semibold">По заданным фильтрам ничего не найдено.</div>
                   )}
-                  {renderPagination(filteredAppointments.length, appointmentsPage, appointmentsPageCount, setAppointmentsPage)}
                 </div>
               </section>
             )}
 
             {activeTab === 'schedule' && (
               <section className="rounded-[2rem] bg-white border border-slate-100 shadow-sm p-6 md:p-8">
+                <AdminBookingHours doctors={doctors} />
                 <div className="mb-8">
-                  <h2 className="text-2xl font-black mb-2">Расписание на сегодня</h2>
-                  <p className="text-slate-500">Быстрый обзор занятых слотов по каждому врачу.</p>
+                  <h2 className="text-xl font-semibold mb-2">Расписание на сегодня</h2>
                 </div>
 
                 <div
-                  ref={scheduleScrollRef}
-                  onScroll={(event) => syncScheduleScroll(event, scheduleTableScrollRef)}
-                  className="mb-4 h-5 overflow-x-scroll overflow-y-hidden rounded-full bg-[#edf7ff] [scrollbar-color:#5AACE6_#e8f4fd] [scrollbar-width:thin]"
-                  aria-label="Horizontal schedule scroll"
+                  ref={scheduleTopScroll}
+                  role="region"
+                  aria-label="Горизонтальная прокрутка расписания"
+                  aria-controls="specialist-schedule"
+                  tabIndex={0}
+                  onScroll={(event) => {
+                    const grid = scheduleGridScroll.current;
+                    if (grid && grid.scrollLeft !== event.currentTarget.scrollLeft) grid.scrollLeft = event.currentTarget.scrollLeft;
+                  }}
+                  className="mb-4 overflow-x-auto rounded-full border border-transparent bg-sky-50 [scrollbar-color:#5aace6_#e8f4fd]"
                 >
-                  <div style={{ width: scheduleGridWidth, height: 1 }} />
+                  <div aria-hidden="true" style={{ minWidth: scheduleMinWidth }} className="h-2" />
                 </div>
-
                 <div
-                  ref={scheduleTableScrollRef}
-                  onScroll={(event) => syncScheduleScroll(event, scheduleScrollRef)}
-                  className="overflow-x-auto pb-4 [scrollbar-color:#5AACE6_#e8f4fd] [scrollbar-width:thin]"
+                  id="specialist-schedule"
+                  ref={scheduleGridScroll}
+                  role="region"
+                  aria-label="Расписание специалистов"
+                  tabIndex={0}
+                  onScroll={(event) => {
+                    const top = scheduleTopScroll.current;
+                    if (top && top.scrollLeft !== event.currentTarget.scrollLeft) top.scrollLeft = event.currentTarget.scrollLeft;
+                  }}
+                  className="overflow-x-auto rounded-[1.5rem] border border-slate-100 [scrollbar-color:#5aace6_#e8f4fd]"
                 >
-                  <div className="border border-slate-100 rounded-[1.5rem] overflow-hidden" style={{ minWidth: scheduleGridWidth }}>
-                    <div
-                      className="grid bg-slate-900 text-white text-[11px] font-black uppercase tracking-[0.18em]"
-                      style={{ gridTemplateColumns: `120px repeat(${doctors.length}, minmax(180px, 1fr))` }}
-                    >
-                      <div className="px-4 py-4 border-r border-white/10">Время</div>
+                  <div style={{ minWidth: scheduleMinWidth }}>
+                    <div style={{ gridTemplateColumns: scheduleColumns }} className="grid bg-slate-900 text-white text-xs font-bold">
+                      <div className="sticky left-0 z-10 border-r border-white/10 bg-slate-900 px-4 py-4">Время</div>
                       {doctors.map((doctor) => (
-                        <div key={doctor.id} className="px-4 py-4 border-r last:border-r-0 border-white/10 text-center truncate">
+                        <div key={doctor.id} className="px-4 py-4 border-r last:border-r-0 border-white/10 text-center [overflow-wrap:anywhere]">
                           {doctor.name}
                         </div>
                       ))}
                     </div>
 
-                    {scheduleTimes.map((time) => (
-                      <div
-                        key={time}
-                        className="grid border-t border-slate-100"
-                        style={{ gridTemplateColumns: `120px repeat(${doctors.length}, minmax(180px, 1fr))` }}
-                      >
-                        <div className="px-4 py-4 bg-slate-50 border-r border-slate-100 text-sm font-bold text-slate-500">{time}</div>
+                    {SCHEDULE_TIMES.map((time) => (
+                      <div key={time} style={{ gridTemplateColumns: scheduleColumns }} className="grid border-t border-slate-100">
+                        <div className="sticky left-0 z-10 px-4 py-4 bg-slate-50 border-r border-slate-100 text-sm font-bold text-slate-500">{time}</div>
                         {doctors.map((doctor) => {
                           const booked = appointments.find(
                             (appointment) =>
                               appointment.doctorId === doctor.id &&
                               appointment.appointmentTime === time &&
-                              appointment.appointmentDate === todayDateKey &&
+                              appointment.appointmentDate === new Date().toISOString().split('T')[0] &&
                               appointment.status !== 'Отменена'
                           );
 
@@ -697,7 +602,7 @@ export const AdminDashboard: React.FC = () => {
                               {booked ? (
                                 <div className="h-full rounded-2xl bg-[#eef5fb] border border-[#d4e8f8] p-3">
                                   <p className="font-black text-sm truncate">{booked.patientFirstName} {booked.patientLastName}</p>
-                                  <p className="text-xs text-slate-500 mt-2">{booked.appointmentTime} · {booked.service}</p>
+                                  <p className="text-xs text-slate-500 mt-2">{booked.status}</p>
                                 </div>
                               ) : (
                                 <div className="h-full rounded-2xl border border-dashed border-slate-200 bg-slate-50/70" />
@@ -707,7 +612,7 @@ export const AdminDashboard: React.FC = () => {
                         })}
                       </div>
                     ))}
-                    </div>
+                  </div>
                 </div>
               </section>
             )}
@@ -742,7 +647,12 @@ export const AdminDashboard: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {paginatedPatients.map((patient) => (
+                      {patients
+                        .filter((patient) =>
+                          `${patient.firstName} ${patient.lastName}`.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                          patient.phone.includes(searchTerm)
+                        )
+                        .map((patient) => (
                           <tr key={patient.id} className="hover:bg-slate-50/70 transition-colors">
                             <td className="py-5 font-black">{patient.firstName} {patient.lastName}</td>
                             <td className="py-5 text-slate-500">{patient.phone}</td>
@@ -754,10 +664,6 @@ export const AdminDashboard: React.FC = () => {
                     </tbody>
                   </table>
                 </div>
-                {filteredPatients.length === 0 && (
-                  <div className="px-6 py-16 text-center text-slate-400 font-semibold">Пациенты не найдены.</div>
-                )}
-                {renderPagination(filteredPatients.length, patientsPage, patientsPageCount, setPatientsPage)}
               </section>
             )}
 

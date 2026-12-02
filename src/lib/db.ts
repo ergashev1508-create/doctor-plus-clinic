@@ -1,6 +1,11 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
+import { seedServices, type ManagedService } from './services';
+import { CLINIC_DIRECTORY } from '../clinic-directory';
+import { repairReviewEncoding } from './review-encoding';
+import type { BookingHoursRule } from './booking-hours';
+import { GULBARA_ID } from '../gulbara-catalog';
 
 export type DoctorRecord = {
   id: string;
@@ -23,6 +28,8 @@ export type ReviewRecord = {
 };
 
 export type BookingRecord = {
+  serviceId?: string;
+  durationMinutes?: number;
   id: string;
   doctorId: string;
   patientFirstName: string;
@@ -64,6 +71,9 @@ export type AdminUserRecord = {
 };
 
 export type ClinicStore = {
+  gulbaraCatalogVersion?: number;
+  bookingHours: BookingHoursRule[];
+  services: ManagedService[];
   doctors: DoctorRecord[];
   reviews: ReviewRecord[];
   bookings: BookingRecord[];
@@ -93,7 +103,7 @@ const seedDoctors: DoctorRecord[] = [
     name: "Султангазы кызы Назгуль",
     specialty: "Педиатр",
     department: "Педиатрия",
-    photoUrl: "/doctors/sultangazy-kyzy-nazgul.webp",
+    photoUrl: "https://odoctor.kg/storage/doctors/sultangazy-kyzy-nazgul/sultangazy-kyzy-nazgul.jpg",
     rating: 4.8,
     schedule: "Пн-Пт: 08:00 - 14:00",
   },
@@ -102,63 +112,18 @@ const seedDoctors: DoctorRecord[] = [
     name: "Кабулова Гулбара Сапаралиевна",
     specialty: "Врач УЗИ",
     department: "УЗИ-диагностика",
-    photoUrl: "/doctors/kabulova-gulbara-saparalievna.webp",
+    photoUrl: "https://odoctor.kg/storage/doctors/kabulova-gulbara-saparalievna/kabulova-gulbara-saparalievna.jpg",
     rating: 4.9,
-    schedule: "Пн-Пт: 09:00 - 16:00",
+    schedule: "Вт, Чт, Сб: 09:00 - 16:00",
   },
   {
     id: "moldosheva-gulzat-sharshebaevna",
     name: "Молдошева Гулзат Шаршебаевна",
     specialty: "Терапевт, УЗИ-специалист",
     department: "Терапия",
-    photoUrl: "/doctors/moldosheva-gulzat-sharshebaevna.webp",
+    photoUrl: "https://odoctor.kg/images/doctors/moldosheva-gulzat-sharshebaevna.jpg",
     rating: 4.9,
-    schedule: "Сб: 10:00 - 16:00",
-  },
-  {
-    id: "procedure-room",
-    name: "Процедурный кабинет",
-    specialty: "Медсестринские процедуры",
-    department: "Процедурный кабинет",
-    photoUrl: "/doctors/procedure-room.svg",
-    rating: 5,
-    schedule: "Пн-Сб: 08:00 - 18:00",
-  },
-  {
-    id: "logoped-room",
-    name: "Кабылова Саикал",
-    specialty: "Логопед-дефектолог",
-    department: "Логопед-дефектолог",
-    photoUrl: "/doctors/logoped-room.svg",
-    rating: 5,
-    schedule: "Ср, Пт: 11:00 - 16:30",
-  },
-  {
-    id: "tolkun-abdysultanovna-esenova",
-    name: "Толкун Абдысултановна Эсенова",
-    specialty: "Гинеколог",
-    department: "Гинекология",
-    photoUrl: "/doctors/tolkun-abdysultanovna-esenova.svg",
-    rating: 5,
-    schedule: "Пн-Сб: 13:00 - 18:00",
-  },
-  {
-    id: "iliyasova-zarina-sovetbekovna",
-    name: "Илиясова Зарина Советовна",
-    specialty: "Гинеколог",
-    department: "Гинекология",
-    photoUrl: "/doctors/iliyasova-zarina-sovetbekovna.svg",
-    rating: 5,
-    schedule: "Пн-Сб: 09:00 - 13:00",
-  },
-  {
-    id: "mansur-nigmat",
-    name: "Мансур Нигмат",
-    specialty: "ЛОР-врач",
-    department: "ЛОР",
-    photoUrl: "/doctors/mansur-nigmat.svg",
-    rating: 5,
-    schedule: "Пн-Сб: 09:00 - 16:00",
+    schedule: "Пн-Сб: 10:00 - 18:00",
   },
 ];
 
@@ -237,7 +202,10 @@ const seedReviews: ReviewRecord[] = [
   },
 ];
 
-export const createSeedStore = (): ClinicStore => ({
+const createSeedStore = (): ClinicStore => ({
+  gulbaraCatalogVersion: 1,
+  bookingHours: [],
+  services: seedServices(),
   doctors: seedDoctors,
   reviews: seedReviews,
   bookings: [],
@@ -273,53 +241,6 @@ const replacementMap = new Map<string, string>([
 ]);
 
 const validStatuses = new Set(["Новая", "Подтверждена", "Завершена", "Отменена"]);
-const doctorNameById: Record<string, string> = {
-  "logoped-room": "Кабылова Саикал",
-  "tolkun-abdysultanovna-esenova": "Толкун Абдысултановна Эсенова",
-  "iliyasova-zarina-sovetbekovna": "Илиясова Зарина Советовна",
-  "mansur-nigmat": "Мансур Нигмат",
-};
-
-const doctorPhotoById: Record<string, string> = {
-  "kabylov-zhyldyzbek-saparovich": "/doctors/kabylov-zhyldyzbek-saparovich.jpeg",
-  "sultangazy-kyzy-nazgul": "/doctors/sultangazy-kyzy-nazgul.webp",
-  "kabulova-gulbara-saparalievna": "/doctors/kabulova-gulbara-saparalievna.webp",
-  "moldosheva-gulzat-sharshebaevna": "/doctors/moldosheva-gulzat-sharshebaevna.webp",
-  "procedure-room": "/doctors/procedure-room.svg",
-  "logoped-room": "/doctors/logoped-room.svg",
-  "tolkun-abdysultanovna-esenova": "/doctors/tolkun-abdysultanovna-esenova.svg",
-  "iliyasova-zarina-sovetbekovna": "/doctors/iliyasova-zarina-sovetbekovna.svg",
-  "mansur-nigmat": "/doctors/mansur-nigmat.svg",
-};
-
-const doctorScheduleById: Record<string, string> = {
-  "kabylov-zhyldyzbek-saparovich": "По записи",
-  "kabulova-gulbara-saparalievna": "Пн-Пт: 09:00 - 16:00",
-  "moldosheva-gulzat-sharshebaevna": "Сб: 10:00 - 16:00",
-  "logoped-room": "Ср, Пт: 11:00 - 16:30",
-  "tolkun-abdysultanovna-esenova": "Пн-Сб: 13:00 - 18:00",
-  "iliyasova-zarina-sovetbekovna": "Пн-Сб: 09:00 - 13:00",
-  "mansur-nigmat": "Пн-Сб: 09:00 - 16:00",
-};
-
-const doctorDepartmentById: Record<string, string> = {
-  "kabylov-zhyldyzbek-saparovich": "Плазмаферез",
-  "kabulova-gulbara-saparalievna": "УЗИ-диагностика",
-  "moldosheva-gulzat-sharshebaevna": "Терапия",
-  "procedure-room": "Процедурный кабинет",
-  "logoped-room": "Логопед-дефектолог",
-  "tolkun-abdysultanovna-esenova": "Гинекология",
-  "iliyasova-zarina-sovetbekovna": "Гинекология",
-  "mansur-nigmat": "ЛОР",
-};
-
-const doctorSpecialtyById: Record<string, string> = {
-  "kabylov-zhyldyzbek-saparovich": "Плазмаферез, эфферентная терапия",
-  "logoped-room": "Логопед-дефектолог",
-  "tolkun-abdysultanovna-esenova": "Гинеколог",
-  "iliyasova-zarina-sovetbekovna": "Гинеколог",
-  "mansur-nigmat": "ЛОР-врач",
-};
 
 function cleanString(value: unknown) {
   if (typeof value !== "string") {
@@ -334,28 +255,40 @@ function cleanString(value: unknown) {
 }
 
 function normalizeDoctorRecord(doctor: DoctorRecord): DoctorRecord {
-  const id = cleanString(doctor.id);
-
   return {
-    id,
-    name: doctorNameById[id] || cleanString(doctor.name),
-    specialty: doctorSpecialtyById[id] || cleanString(doctor.specialty),
-    department: doctorDepartmentById[id] || cleanString(doctor.department),
-    photoUrl: doctorPhotoById[id] || cleanString(doctor.photoUrl),
+    id: cleanString(doctor.id),
+    name: cleanString(doctor.name),
+    specialty: cleanString(doctor.specialty),
+    department: cleanString(doctor.department),
+    photoUrl: cleanString(doctor.photoUrl),
     rating: Number.isFinite(doctor.rating) ? doctor.rating : 5,
-    schedule: doctorScheduleById[id] || cleanString(doctor.schedule),
+    schedule: cleanString(doctor.schedule),
   };
 }
 
-export function normalizeStore(store: ClinicStore): ClinicStore {
+function normalizeStore(store: ClinicStore): ClinicStore {
+  const doctors = Array.isArray(store.doctors) ? store.doctors.map(normalizeDoctorRecord) : [];
+  for (const entry of CLINIC_DIRECTORY) {
+    const existing = doctors.find(doctor => doctor.id === entry.id);
+    if (!existing) {
+      doctors.push({ id: entry.id, name: entry.name, specialty: entry.specialty, department: entry.department, schedule: entry.schedule, photoUrl: entry.photoUrl, rating: entry.rating ?? 0 });
+    } else {
+      for (const key of ['name', 'specialty', 'department', 'schedule'] as const) {
+        if (/[ÐÑ�]/.test(existing[key])) existing[key] = entry[key];
+      }
+    }
+  }
   const safeStore: ClinicStore = {
-    doctors: Array.isArray(store.doctors) ? store.doctors.map(normalizeDoctorRecord) : [],
+    gulbaraCatalogVersion: store.gulbaraCatalogVersion ?? 0,
+    bookingHours: Array.isArray(store.bookingHours) ? store.bookingHours : [],
+    services: Array.isArray(store.services) ? store.services : seedServices(),
+    doctors,
     reviews: Array.isArray(store.reviews)
       ? store.reviews.map((review) => ({
           id: cleanString(review.id) || crypto.randomUUID(),
-          author: cleanString(review.author),
+          author: typeof review.author === 'string' ? repairReviewEncoding(review.author.trim()) : '',
           rating: Number.isFinite(review.rating) ? Math.min(5, Math.max(1, review.rating)) : 5,
-          text: cleanString(review.text),
+          text: typeof review.text === 'string' ? repairReviewEncoding(review.text.trim()) : '',
           date: cleanString(review.date),
           source: cleanString(review.source) || "Новый",
           doctorId: review.doctorId ? cleanString(review.doctorId) : null,
@@ -371,7 +304,7 @@ export function normalizeStore(store: ClinicStore): ClinicStore {
           patientPhone: cleanString(booking.patientPhone),
           appointmentDate: cleanString(booking.appointmentDate),
           appointmentTime: cleanString(booking.appointmentTime),
-          service: cleanString(booking.service) || "Консультация",
+          service: cleanString(booking.service),
           price: Number.isFinite(booking.price) ? booking.price : 1000,
           notes: cleanString(booking.notes),
           status: validStatuses.has(cleanString(booking.status)) ? cleanString(booking.status) : "Новая",
@@ -417,12 +350,6 @@ export function normalizeStore(store: ClinicStore): ClinicStore {
   };
 
   const validDoctorIds = new Set(safeStore.doctors.map((doctor) => doctor.id));
-  for (const seedDoctor of seedDoctors) {
-    if (!validDoctorIds.has(seedDoctor.id)) {
-      safeStore.doctors.push(normalizeDoctorRecord(seedDoctor));
-      validDoctorIds.add(seedDoctor.id);
-    }
-  }
   safeStore.reviews = safeStore.reviews.filter((review) => !review.doctorId || validDoctorIds.has(review.doctorId));
   safeStore.bookings = safeStore.bookings.filter((booking) => validDoctorIds.has(booking.doctorId));
   safeStore.notifications = safeStore.notifications.filter((notification) =>
@@ -430,6 +357,31 @@ export function normalizeStore(store: ClinicStore): ClinicStore {
   );
 
   return safeStore;
+}
+
+export function migrateGulbaraCatalog(store: ClinicStore) {
+  if ((store.gulbaraCatalogVersion ?? 0) >= 1) return;
+  const replaced = new Set(['uzi-abdomen', 'uzi-kidney', 'uzi-thyroid', 'uzi-pelvis',
+    'uzi-heart', 'uzi-vessels', 'uzi-breast', 'uzi-soft-tissues', 'uzi-pregnancy', 'ecg-basic', 'ecg-load']);
+  for (const service of store.services) {
+    if (!replaced.has(service.id) && !['consult-cardiologist', 'consult-repeat'].includes(service.id)) continue;
+    if (!service.doctorIds?.includes(GULBARA_ID)) continue;
+    service.doctorIds = service.doctorIds.filter(id => id !== GULBARA_ID);
+    if (!service.doctorIds.length) {
+      service.bookable = false;
+      if (replaced.has(service.id)) service.visible = false;
+    }
+    service.revision++;
+  }
+  for (const entry of seedServices().filter(service => service.doctorIds.includes(GULBARA_ID))) {
+    if (!store.services.some(service => service.id === entry.id)) store.services.push(entry);
+  }
+  const doctor = store.doctors.find(d => d.id === GULBARA_ID);
+  if (doctor) {
+    doctor.specialty = 'Врач УЗИ';
+    doctor.department = 'УЗИ-диагностика';
+  }
+  store.gulbaraCatalogVersion = 1;
 }
 
 export function initDb() {
@@ -440,6 +392,7 @@ export function initDb() {
 
   const current = JSON.parse(fs.readFileSync(dbPath, "utf8")) as ClinicStore;
   const normalized = normalizeStore(current);
+  migrateGulbaraCatalog(normalized);
   writeStore(normalized);
 }
 
