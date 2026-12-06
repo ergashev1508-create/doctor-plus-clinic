@@ -210,11 +210,11 @@ const Navbar = ({ onScroll }: { onScroll: (id: string) => void }) => {
 };
 
 const PublicSite = () => {
-  const { services: PRICES } = useServices();
-  const [doctors, setDoctors] = useState<Doctor[]>([]);
+  const catalog = useServices();
+  const { services: PRICES, doctors } = catalog;
   const [reviews, setReviews] = useState<Review[]>([]);
   const [activeTab, setActiveTab] = useState('Все');
-  const [activePriceCategory, setActivePriceCategory] = useState(CATEGORY_ORDER[0]);
+  const [chosenCategory, setActivePriceCategory] = useState(CATEGORY_ORDER[0]);
   const [bookingDoctor, setBookingDoctor] = useState<Doctor | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -224,8 +224,7 @@ const PublicSite = () => {
       try {
         setLoading(true);
         setError(null);
-        const [doctorData, reviewData] = await Promise.all([api.getDoctors(), api.getReviews()]);
-        setDoctors(doctorData);
+        const reviewData = await api.getReviews();
         setReviews(reviewData);
       } catch (err: any) {
         console.error('Initialization error', err);
@@ -267,6 +266,7 @@ const PublicSite = () => {
     ? sortSpecialists(doctors)
     : sortSpecialists(doctors.filter((doctor) => doctorDepartments(doctor).includes(activeTab)));
   const priceCategories = Array.from(new Set([...CATEGORY_ORDER, ...PRICES.map(item => item.category)])).filter(category => PRICES.some(item => item.category === category));
+  const activePriceCategory = priceCategories.includes(chosenCategory) ? chosenCategory : priceCategories[0];
   const activePriceItems = PRICES.filter((price) => price.category === activePriceCategory);
   const featuredBookableServices = PRICES.filter((price) => price.bookable !== false).slice(0, 4);
   const displayedReviews = reviews
@@ -281,13 +281,13 @@ const PublicSite = () => {
     <div className="bg-[#F8FCFF] text-[#1A2B3C]">
       <Navbar onScroll={scrollSection} />
 
-      {error && (
+      {(error || catalog.error) && (
         <div className="bg-red-500 text-white p-4 text-center font-bold sticky top-20 z-50 animate-pulse">
-          {error} Пожалуйста, обновите страницу или свяжитесь с клиникой.
+          {catalog.error || error}
         </div>
       )}
 
-      {loading && (
+      {(loading || catalog.loading) && (
         <div className="fixed inset-0 bg-white/80 backdrop-blur-sm z-[100] flex items-center justify-center">
           <div className="flex flex-col items-center gap-4">
             <div className="w-12 h-12 border-4 border-[#5AACE6] border-t-transparent rounded-full animate-spin" />
@@ -486,7 +486,7 @@ const PublicSite = () => {
                     <p className="text-sm font-bold text-slate-500 mb-2">{doctor.specialty}</p>
                     <div className="flex items-center gap-3 text-slate-400">
                       <Clock className="w-4 h-4 text-[#5AACE6]" />
-                      <span className="text-sm font-bold">{doctor.schedule}</span>
+                      <span className="text-sm font-bold" title="Недельный график онлайн-записи">{doctor.schedule}</span>
                     </div>
                   </div>
                 </div>
@@ -516,7 +516,7 @@ const PublicSite = () => {
               Выберите удобное время прямо сейчас. Все данные обрабатываются конфиденциально.
             </p>
           </div>
-          <BookingFlow initialDoctor={bookingDoctor} />
+          <BookingFlow catalog={catalog} initialDoctor={bookingDoctor} />
         </div>
       </section>
 
@@ -787,15 +787,9 @@ const PublicSite = () => {
 };
 
 const PlasmapheresisPage = () => {
-  const [plasmaDoctor, setPlasmaDoctor] = useState<Doctor | null>(null);
-
-  useEffect(() => {
-    api.getDoctors()
-      .then((items) => {
-        setPlasmaDoctor(items.find((doctor) => doctor.id === 'kabylov-zhyldyzbek-saparovich') || null);
-      })
-      .catch((error) => console.error('Failed to load plasmapheresis doctor', error));
-  }, []);
+  const catalog = useServices();
+  const plasmaDoctor = catalog.doctors.find(doctor => doctor.id === 'kabylov-zhyldyzbek-saparovich');
+  const membrane = catalog.services.find(service => service.id === 'efferent-membrane-plasma');
 
   const benefits = [
     'Современный способ аппаратной очистки крови',
@@ -927,11 +921,14 @@ const PlasmapheresisPage = () => {
                 <p className="mt-4 text-base font-bold leading-relaxed text-slate-500">
                 В клинике используется аппарат Hemofenix для мембранного плазмафереза. Это единственный такой аппарат в городе и один из лучших вариантов оборудования для проведения процедуры.
                 </p>
-                <div className="mt-6 rounded-3xl bg-[#F0F8FF] p-5">
-                  <p className="text-sm font-black uppercase tracking-widest text-slate-400">Мембранный плазмаферез</p>
-                  <p className="mt-2 text-4xl font-black">20000 сом</p>
-                  <p className="mt-1 text-xs font-black uppercase tracking-widest text-[#5AACE6]">90-120 мин</p>
-                </div>
+                {membrane && (
+                  <div className="mt-6 rounded-3xl bg-[#F0F8FF] p-5 [overflow-wrap:anywhere]">
+                    <p className="text-sm font-black uppercase tracking-widest text-slate-400">{membrane.name}</p>
+                    <p className="mt-2 text-3xl sm:text-4xl font-black">{membrane.price}</p>
+                    <p className="mt-1 text-xs font-black uppercase tracking-widest text-[#5AACE6]">{membrane.duration}</p>
+                    {!membrane.bookable && <p className="mt-2 text-sm text-slate-600">Онлайн-запись на эту услугу временно закрыта</p>}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1074,7 +1071,7 @@ const PlasmapheresisPage = () => {
                   {CLINIC_INFO.phone}
                 </a>
               </div>
-              <BookingFlow initialDoctor={plasmaDoctor} />
+              <BookingFlow catalog={catalog} initialDoctor={plasmaDoctor} />
             </div>
           </div>
         </section>

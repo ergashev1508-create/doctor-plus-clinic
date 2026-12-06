@@ -1,5 +1,6 @@
 import type { ManagedService } from './services';
 import type { BookingHours } from './booking-hours';
+import type { Doctor } from '../types';
 type RequestOptions = {
   method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
@@ -40,16 +41,22 @@ const savedPortraits = new Map([
   ['moldosheva-gulzat-sharshebaevna', '/doctors/moldosheva-gulzat-sharshebaevna.webp'],
 ]);
 
+function withPortrait(doctor: Doctor) {
+  const saved = savedPortraits.get(doctor.id);
+  const legacy = doctor.photoUrl?.startsWith('https://odoctor.kg/') &&
+    doctor.photoUrl.endsWith('/' + doctor.id + '.jpg');
+  return saved && (!doctor.photoUrl || legacy) ? { ...doctor, photoUrl: saved } : doctor;
+}
+
 export const api = {
+  getCatalog: async () => {
+    const { doctors, services } = await request<{ doctors: Doctor[]; services: ManagedService[] }>('/api/catalog');
+    return { doctors: doctors.map(withPortrait), services };
+  },
   getServices: () => request<ManagedService[]>('/api/services'),
   getAdminServices: () => request<(ManagedService & { upcomingAppointments: number })[]>('/api/admin/services'),
   saveService: (service: ManagedService) => request<ManagedService>(service.id ? `/api/admin/services/${service.id}` : '/api/admin/services', { method: service.id ? 'PATCH' : 'POST', body: service }),
-  getDoctors: async () => (await request<any[]>("/api/doctors")).map(doctor => {
-    const saved = savedPortraits.get(doctor.id);
-    const legacy = doctor.photoUrl?.startsWith('https://odoctor.kg/') &&
-      doctor.photoUrl.endsWith('/' + doctor.id + '.jpg');
-    return saved && (!doctor.photoUrl || legacy) ? { ...doctor, photoUrl: saved } : doctor;
-  }),
+  getDoctors: async () => (await request<Doctor[]>("/api/doctors")).map(withPortrait),
 
   getReviews: async () => request<any[]>("/api/reviews"),
 

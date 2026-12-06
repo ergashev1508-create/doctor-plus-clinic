@@ -3,11 +3,13 @@ import { DoctorAvatar } from './DoctorAvatar';
 import { motion, AnimatePresence } from 'motion/react';
 import { api } from '../lib/api';
 import { cn } from '../lib/utils';
-import { useServices } from '../lib/useServices';
+import type { useServices } from '../lib/useServices';
+import type { Doctor } from '../types';
 import { Calendar, Clock, ArrowRight, ArrowLeft, CheckCircle, ChevronRight, Sparkles, Star } from 'lucide-react';
 
 interface BookingFlowProps {
-  initialDoctor?: any;
+  initialDoctor?: Doctor | null;
+  catalog: ReturnType<typeof useServices>;
 }
 
 const BOOKING_STEPS = [1, 2, 3, 4, 5, 6];
@@ -17,10 +19,9 @@ const parsePriceValue = (price: string) => {
   return digits ? Number(digits) : null;
 };
 
-export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
-  const { services: PRICES, error: serviceError } = useServices();
+export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor, catalog }) => {
+  const { services: PRICES, doctors, error: serviceError } = catalog;
   const [step, setStep] = useState(1);
-  const [doctors, setDoctors] = useState<any[]>([]);
   const [selection, setSelection] = useState({
     department: initialDoctor?.department || '',
     serviceId: '',
@@ -40,32 +41,16 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
   const today = new Date();
   const minDate = today.toISOString().split('T')[0];
   const maxDate = new Date(today.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
-  const doctorLocked = Boolean(initialDoctor?.id);
+  const initialDoctorId = initialDoctor?.id;
+  const doctorLocked = Boolean(initialDoctorId);
 
   useEffect(() => {
-    let mounted = true;
-
-    api.getDoctors()
-      .then((docs) => {
-        if (!mounted) return;
-        setDoctors(docs);
-      })
-      .catch((err) => {
-        console.error('BookingFlow docs error:', err);
-      });
-
-    return () => {
-      mounted = false;
-    };
-  }, [initialDoctor]);
-
-  useEffect(() => {
-    if (!initialDoctor?.id) return;
+    if (!initialDoctorId) return;
 
     setSelection({
       department: '',
       serviceId: '',
-      doctorId: initialDoctor.id,
+      doctorId: initialDoctorId,
       date: '',
       time: '',
       patientName: '',
@@ -75,7 +60,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
     });
     setAvailableSlots([]);
     setStep(2);
-  }, [initialDoctor]);
+  }, [initialDoctorId]);
 
   const bookableServices = useMemo(() => PRICES.filter((item) => item.bookable !== false), [PRICES]);
   const departments = useMemo(
@@ -85,9 +70,9 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
   const servicesForDepartment = useMemo(
     () =>
       doctorLocked
-        ? bookableServices.filter((item) => item.doctorIds?.includes(initialDoctor.id))
+        ? bookableServices.filter((item) => item.doctorIds?.includes(initialDoctorId!))
         : bookableServices.filter((item) => item.department === selection.department),
-    [bookableServices, doctorLocked, initialDoctor, selection.department]
+    [bookableServices, doctorLocked, initialDoctorId, selection.department]
   );
   const selectedService = bookableServices.find((item) => item.id === selection.serviceId);
 
@@ -102,19 +87,20 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
   const selectedDoctor = doctors.find((doctor) => doctor.id === selection.doctorId);
 
   useEffect(() => {
+    if (step !== 4) return;
     let cancelled = false;
     let requestId = 0;
 
-    const loadAvailability = async () => {
+    const loadAvailability = async (background = false) => {
       const currentRequest = ++requestId;
-      setAvailableSlots([]);
+      if (!background) setAvailableSlots([]);
       setSlotError(false);
       if (!selection.doctorId || !selection.date || !selection.serviceId) {
         setLoadingSlots(false);
         return;
       }
 
-      setLoadingSlots(true);
+      if (!background) setLoadingSlots(true);
 
       try {
         const { slots } = await api.getBookingSlots(selection.doctorId, selection.date, selection.serviceId);
@@ -125,6 +111,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
       } catch (err) {
         console.error('Availability check failed:', err);
         if (!cancelled && currentRequest === requestId) {
+          setAvailableSlots([]);
           setSlotError(true);
         }
       } finally {
@@ -135,13 +122,16 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
     };
 
     loadAvailability();
-    window.addEventListener('focus', loadAvailability);
+    const refresh = () => loadAvailability(true);
+    const timer = window.setInterval(refresh, 15000);
+    window.addEventListener('focus', refresh);
 
     return () => {
       cancelled = true;
-      window.removeEventListener('focus', loadAvailability);
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
     };
-  }, [selection.doctorId, selection.date, selection.serviceId]);
+  }, [step, selection.doctorId, selection.date, selection.serviceId]);
 
   const handleSubmit = async () => {
     if (!selectedService) return;
@@ -150,6 +140,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
     try {
       const result = await api.createAppointment({
         ...selection,
+        serviceRevision: selectedService.revision,
         serviceName: selectedService.name,
         servicePrice: parsePriceValue(selectedService.price),
         servicePriceLabel: selectedService.price,
@@ -169,6 +160,13 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
 
   const nextStep = () => setStep((current) => current + 1);
   const prevStep = () => setStep((current) => current - 1);
+
+  if (step >= 3 && step <= 6 && !selectedService) {
+    return <div className="space-y-4">
+      <p role="status">Эта услуга больше недоступна для онлайн-записи.</p>
+      <button className="font-bold text-blue-700" onClick={() => setStep(doctorLocked ? 2 : 1)}>Выбрать другую услугу</button>
+    </div>;
+  }
 
   return (
     <div className="relative mx-auto max-w-5xl overflow-hidden rounded-[2.8rem] border border-blue-50 bg-white p-8 shadow-2xl md:p-12">
@@ -278,8 +276,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
                       ? doctors.filter((doctor) => service.doctorIds?.includes(doctor.id))
                       : doctors.filter((doctor) => doctor.department === service.department);
                     const nextDoctorId =
-                      doctorLocked && matchedDoctors.some((doctor) => doctor.id === initialDoctor.id)
-                        ? initialDoctor.id
+                      doctorLocked && matchedDoctors.some((doctor) => doctor.id === initialDoctorId)
+                        ? initialDoctorId!
                         : matchedDoctors.length === 1
                           ? matchedDoctors[0].id
                           : '';

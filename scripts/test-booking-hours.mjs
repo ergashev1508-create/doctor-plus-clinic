@@ -45,6 +45,25 @@ try {
   const login = await request('/api/auth/login', { username: 'doctorplus_admin', password: 'admin2025' }, 'POST');
   assert.equal(login.status, 200);
   cookie = login.headers.get('set-cookie').split(';')[0];
+  const catalog = async () => (await request('/api/catalog')).json();
+  const schedule = async () => (await catalog()).doctors.find(d => d.id === doctorId).schedule;
+  assert.equal(await schedule(), 'Пн–Пт: 09:00–16:00');
+  const membraneId = 'efferent-membrane-plasma';
+  const membrane = async () => (await catalog()).services.find(s => s.id === membraneId);
+  const changeMembrane = async changes => {
+    const current = (await (await request('/api/admin/services')).json()).find(s => s.id === membraneId);
+    const response = await request('/api/admin/services/' + membraneId, { revision: current.revision, ...changes }, 'PATCH');
+    assert.equal(response.status, 200);
+  };
+  await changeMembrane({ amount: 21500 });
+  assert.equal((await membrane()).price, '21500 сом');
+  assert.equal((await membrane()).duration, '90-120 мин');
+  await changeMembrane({ durationMinutes: 95, bookable: false });
+  assert.equal((await membrane()).duration, '95 мин');
+  assert.equal((await membrane()).bookable, false);
+  await changeMembrane({ visible: false });
+  assert.equal(await membrane(), undefined);
+  assert.equal((await request('/api/appointments', { ...booking, serviceRevision: service.revision - 1 }, 'POST')).status, 409);
   const attempts = await Promise.all([request('/api/appointments', booking, 'POST'), request('/api/appointments', booking, 'POST')]);
   assert.deepEqual(attempts.map(r => r.status).sort(), [201, 409]);
   const before = JSON.parse(readFileSync(file, 'utf8')).bookings;
@@ -52,18 +71,23 @@ try {
   assert.ok((await availability()).includes('14:00'));
   assert.equal((await edit('mon', { enabled: true, slots: ['18:00'] })).status, 400);
   assert.equal((await edit('mon', { enabled: true, slots: slots.filter(slot => slot !== '14:00') })).status, 200);
+  assert.equal(await schedule(), 'Пн: 09:00–14:00, 14:30–16:00; Вт–Пт: 09:00–16:00');
   for (const id of [service.id, anotherService.id]) {
     const available = await availability(id);
     assert.ok(!available.includes('14:00') && available.includes('14:30'));
     assert.equal((await request('/api/appointments', { ...booking, serviceId: id, time: '14:00' }, 'POST')).status, 409);
   }
   assert.equal((await edit('mon', { enabled: false, slots })).status, 200);
+  assert.equal(await schedule(), 'Вт–Пт: 09:00–16:00');
   assert.deepEqual(await availability(), []);
   assert.equal((await edit(date, { enabled: true, slots: ['14:00'] })).status, 200);
   assert.deepEqual(await availability(), ['14:00']);
+  assert.equal(await schedule(), 'Вт–Пт: 09:00–16:00');
   assert.equal((await edit(date, { reset: true })).status, 200);
   assert.deepEqual(await availability(), []);
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).bookings, before);
+  assert.equal((await edit('mon', { reset: true })).status, 200);
+  assert.equal(await schedule(), 'Пн–Пт: 09:00–16:00');
   console.log('PASS: authentication, validation, per-slot and whole-day rules across services, date override and reset, booking enforcement, existing appointment preserved');
 } finally {
   if (processHandle.exitCode === null) {

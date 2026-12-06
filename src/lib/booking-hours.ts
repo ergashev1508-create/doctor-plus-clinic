@@ -39,6 +39,41 @@ export function resolveHours(rules: BookingHoursRule[], doctorId: string, day: s
   return { enabled: days.includes(weekday), slots: BOOKING_TIMES.filter(time => time >= start && time < end) };
 }
 
+function timeRanges(hours: BookingHours) {
+  if (!hours.enabled) return '';
+  const open = new Set(hours.slots);
+  const ranges: string[] = [];
+  let start = '';
+  // The next boundary closes the last enabled half-hour, including the 17:30 slot.
+  for (const time of [...BOOKING_TIMES, '18:00']) {
+    if (open.has(time)) {
+      if (!start) start = time;
+    } else if (start) {
+      ranges.push(start + '–' + time);
+      start = '';
+    }
+  }
+  return ranges.join(', ');
+}
+
+export function weeklySchedule(rules: BookingHoursRule[], doctorId: string) {
+  const labels = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+  const times = WEEKDAYS.map(day => timeRanges(resolveHours(rules, doctorId, day)));
+  const groups = new Map<string, string[]>();
+  for (let first = 0; first < times.length; first++) {
+    const hours = times[first];
+    if (!hours) continue;
+    let last = first;
+    while (times[last + 1] === hours) last++;
+    const days = first === last ? labels[first] : labels[first] + '–' + labels[last];
+    if (!groups.has(hours)) groups.set(hours, []);
+    groups.get(hours)!.push(days);
+    first = last;
+  }
+  return Array.from(groups, ([hours, days]) => days.join(', ') + ': ' + hours).join('; ')
+    || 'Нет регулярной онлайн-записи';
+}
+
 export function fitsBookingHours(hours: BookingHours, time: string, duration: number) {
   const start = BOOKING_TIMES.indexOf(time);
   const count = Math.ceil(duration / SLOT_MINUTES);

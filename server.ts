@@ -1,5 +1,5 @@
 import { validateService, overlaps } from './src/lib/services';
-import { BOOKING_TIMES, WEEKDAYS, fitsBookingHours, resolveHours } from './src/lib/booking-hours';
+import { BOOKING_TIMES, WEEKDAYS, fitsBookingHours, resolveHours, weeklySchedule } from './src/lib/booking-hours';
 import cors from "cors";
 import express from "express";
 import session from "express-session";
@@ -10,6 +10,7 @@ import { fileURLToPath } from "url";
 import crypto from "crypto";
 import {
   type BookingRecord,
+  type ClinicStore,
   type DoctorRecord,
   type NotificationRecord,
   type PatientRecord,
@@ -177,16 +178,29 @@ async function startServer() {
     res.json({ status: "ok", timestamp: new Date().toISOString() });
   });
 
-  app.get("/api/doctors", async (_req, res) => {
-    const store = await readStorage();
+  function publicDoctors(store: ClinicStore) {
     const counts = new Map<string, number>();
     for (const review of store.reviews) {
       if (review.doctorId) counts.set(review.doctorId, (counts.get(review.doctorId) ?? 0) + 1);
     }
-    const doctors = store.doctors
-      .map(doctor => ({ ...doctor, reviewCount: counts.get(doctor.id) ?? 0 }))
+    return store.doctors
+      .map(doctor => ({
+        ...doctor,
+        schedule: weeklySchedule(store.bookingHours, doctor.id),
+        reviewCount: counts.get(doctor.id) ?? 0,
+      }))
       .sort((a, b) => b.rating - a.rating || a.name.localeCompare(b.name));
-    res.json(doctors);
+  }
+
+  app.get("/api/doctors", async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(publicDoctors(await readStorage()));
+  });
+
+  app.get('/api/catalog', async (_req, res) => {
+    const store = await readStorage();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ doctors: publicDoctors(store), services: store.services.filter(service => service.visible) });
   });
 
   app.get('/api/services', async (_req, res) => {
@@ -222,6 +236,8 @@ async function startServer() {
     try {
       const service = validateService({ doctorIds: [], ...existing, ...req.body, id: existing.id }, store.doctors.map(doctor => doctor.id));
       if (service.amount === existing.amount) service.price = existing.price;
+      if (service.durationMinutes === existing.durationMinutes && existing.duration) service.duration = existing.duration;
+      if (existing.badge) service.badge = existing.badge;
       service.revision = existing.revision + 1;
       await updateStorage(draft => { draft.services[draft.services.findIndex(item => item.id === service.id)] = service; });
       res.json(service);
@@ -395,6 +411,9 @@ async function startServer() {
       const service = draft.services.find(item => item.id === serviceId);
       if (!service?.visible || !service.bookable || draft.settings.online_booking_enabled === 'false') {
         return { status: 409, error: 'This service is currently unavailable for online booking.' };
+      }
+      if (req.body.serviceRevision !== undefined && req.body.serviceRevision !== service.revision) {
+        return { status: 409, error: 'Услуга изменилась. Проверьте актуальную цену и время перед подтверждением записи.' };
       }
       if (!service.doctorIds?.includes(doctorId)) return { status: 400, error: 'This doctor does not provide the selected service.' };
       const hours = resolveHours(draft.bookingHours, doctorId, date);

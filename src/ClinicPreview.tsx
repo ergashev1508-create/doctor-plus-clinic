@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { ArrowRight, ArrowLeft, Award, Clock3, MapPin, Menu, Phone, Plus, X, Star, MessageCircle, Map, Quote } from 'lucide-react';
 import { CLINIC_INFO as clinic } from './constants';
-import { api } from './lib/api';
 import { useServices } from './lib/useServices';
 import { BookingFlow } from './components/BookingFlow';
 import './clinic-preview.css';
@@ -10,10 +9,9 @@ const mapUrl = 'https://2gis.kg/bishkek/search/' + encodeURIComponent(clinic.add
 const links = [['booking', 'Запись'], ['doctors', 'Врачи'], ['prices', 'Цены'], ['reviews', 'Отзывы'], ['contacts', 'Контакты']];
 
 export default function ClinicPreview() {
-  const { services: PRICES, error: catalogError } = useServices();
-  const [DOCTORS, setDoctors] = useState<any[]>([]);
+  const catalog = useServices();
+  const { services: PRICES, doctors: DOCTORS, error: catalogError } = catalog;
   const [bookingOpen, setBookingOpen] = useState(false);
-  useEffect(() => { api.getDoctors().then(setDoctors).catch(() => setDoctors([])); }, []);
   const categories = [...new Set(PRICES.map(s => s.category))];
   const departments = [...new Set(PRICES.filter(s => s.bookable).map(s => s.department))];
   const [menu, setMenu] = useState(false);
@@ -23,7 +21,7 @@ export default function ClinicPreview() {
   const prices = PRICES.filter(s => s.category === (category || categories[0]));
   return <div className="reference-clinic">
     {catalogError && <p role="alert">{catalogError}</p>}
-    {bookingOpen && <div className="rc-booking-overlay" role="dialog" aria-modal="true" aria-label="Запись на прием"><div><button className="rc-booking-close" aria-label="Закрыть запись" onClick={() => setBookingOpen(false)}><X /></button><BookingFlow /></div></div>}
+    {bookingOpen && <div className="rc-booking-overlay" role="dialog" aria-modal="true" aria-label="Запись на прием"><div><button className="rc-booking-close" aria-label="Закрыть запись" onClick={() => setBookingOpen(false)}><X /></button><BookingFlow catalog={catalog} /></div></div>}
     <header><div className="rc-wrap rc-header"><a href="#home" className="rc-brand"><span><Plus strokeWidth={3} /></span><div>Доктор Плюс<small>МЕДЦЕНТР · БИШКЕК</small></div></a><nav className={menu ? 'open' : ''} aria-label="Основная навигация">{links.map(([id,label]) => <a key={id} href={`#${id}`} onClick={() => setMenu(false)}>{label}</a>)}</nav><div className="rc-phone"><a href={`tel:+${clinic.whatsapp}`}>{clinic.phone}</a><small>Пн–Сб 08:00–18:00</small></div><a className="rc-login" href="/admin/login">Войти</a><a className="rc-btn rc-header-cta" href="#booking">Записаться</a><button className="rc-menu" aria-label={menu ? 'Закрыть меню' : 'Открыть меню'} aria-expanded={menu} onClick={() => setMenu(!menu)}>{menu ? <X /> : <Menu />}</button></div></header>
     <main><section id="home" className="rc-hero"><div className="rc-wrap rc-hero-grid"><div><div className="rc-award"><Award size={17} />{clinic.awards[0]}</div><h1>Ваше<br />здоровье —<br /><em>наш<br />приоритет<span>.</span></em></h1><p className="rc-lead">Современная диагностика, опытные специалисты и удобная онлайн-запись в одном месте.</p><div className="rc-actions"><a className="rc-btn" href="#booking">Записаться на приём <ArrowRight size={18} /></a><a className="rc-link" href="#doctors">Наши специалисты</a></div><div className="rc-stats"><div><strong>{clinic.rating}</strong><small>средняя оценка</small></div><div><strong>{clinic.reviewsCount}+</strong><small>отзывов пациентов</small></div><div><strong>{PRICES.length}</strong><small>медицинских услуг</small></div></div></div><div className="rc-hero-media rc-reception"><img src="/clinic-reception.jpg" alt="Ресепшен медицинского центра Доктор Плюс" width={960} height={1280} fetchPriority="high" /></div></div></section>
     <section id="booking" className="rc-section"><div className="rc-wrap"><span className="rc-kicker">ОНЛАЙН-ЗАПИСЬ</span><h2>Записаться к врачу</h2><p className="rc-intro">Выберите направление и услугу, затем перейдите к выбору врача и свободного времени в онлайн-записи.</p><ol className="rc-steps">{['Направление','Услуга','Врач и время','Ваши контакты'].map((label,i) => <li key={label} className={i === (department ? 1 : 0) ? 'active' : ''} aria-current={i === (department ? 1 : 0) ? 'step' : undefined}><small>Шаг {i+1}{i === (department ? 1 : 0) ? ' · сейчас' : ''}</small><strong>{label}</strong></li>)}</ol>
