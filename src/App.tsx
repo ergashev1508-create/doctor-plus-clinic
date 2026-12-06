@@ -1029,7 +1029,7 @@ const PlasmapheresisPage = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2">
                 {detailedIndications.map((item, index) => (
                   <details key={item.title} className="group rounded-[1.7rem] border border-[#E3EEF9] bg-white p-5 shadow-[0_16px_35px_rgba(20,45,75,0.04)]">
                     <summary className="cursor-pointer list-none">
