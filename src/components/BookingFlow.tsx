@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { DoctorAvatar } from './DoctorAvatar';
 import { motion, AnimatePresence } from 'motion/react';
 import { api } from '../lib/api';
 import { cn } from '../lib/utils';
-import { PRICES } from '../constants';
+import { useServices } from '../lib/useServices';
 import { Calendar, Clock, ArrowRight, ArrowLeft, CheckCircle, ChevronRight, Sparkles, Star } from 'lucide-react';
 
 interface BookingFlowProps {
@@ -17,6 +18,7 @@ const parsePriceValue = (price: string) => {
 };
 
 export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
+  const { services: PRICES, error: serviceError } = useServices();
   const [step, setStep] = useState(1);
   const [doctors, setDoctors] = useState<any[]>([]);
   const [selection, setSelection] = useState({
@@ -31,8 +33,9 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
     patientNotes: '',
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [availableSlots, setAvailableSlots] = useState<Record<string, boolean>>({});
+  const [availableSlots, setAvailableSlots] = useState<string[]>([]);
   const [loadingSlots, setLoadingSlots] = useState(false);
+  const [slotError, setSlotError] = useState(false);
 
   const today = new Date();
   const minDate = today.toISOString().split('T')[0];
@@ -70,11 +73,11 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
       patientPhone: '',
       patientNotes: '',
     });
-    setAvailableSlots({});
+    setAvailableSlots([]);
     setStep(2);
   }, [initialDoctor]);
 
-  const bookableServices = useMemo(() => PRICES.filter((item) => item.bookable !== false), []);
+  const bookableServices = useMemo(() => PRICES.filter((item) => item.bookable !== false), [PRICES]);
   const departments = useMemo(
     () => Array.from(new Set(bookableServices.map((item) => item.department))).sort(),
     [bookableServices]
@@ -87,7 +90,6 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
     [bookableServices, doctorLocked, initialDoctor, selection.department]
   );
   const selectedService = bookableServices.find((item) => item.id === selection.serviceId);
-  const hasRealDoctorPhoto = (doctor: Doctor) => !doctor.photoUrl.endsWith('.svg');
 
   const doctorsForService = useMemo(() => {
     if (!selectedService) return [];
@@ -99,94 +101,47 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
 
   const selectedDoctor = doctors.find((doctor) => doctor.id === selection.doctorId);
 
-  const getTimeSlots = () => {
-    if (!selectedDoctor) return [];
-    const scheduleByDoctorId: Record<string, { start: number; end: number }> = {
-      'procedure-room': { start: 8, end: 18 },
-      'logoped-room': { start: 11, end: 17 },
-      'tolkun-abdysultanovna-esenova': { start: 13, end: 18 },
-      'iliyasova-zarina-sovetbekovna': { start: 9, end: 13 },
-      'mansur-nigmat': { start: 9, end: 16 },
-      'moldosheva-gulzat-sharshebaevna': { start: 10, end: 16 },
-      'kabulova-gulbara-saparalievna': { start: 9, end: 16 },
-      'sultangazy-kyzy-nazgul': { start: 8, end: 14 },
-      'kabylov-zhyldyzbek-saparovich': { start: 9, end: 17 },
-    };
-    const { start, end } = scheduleByDoctorId[selectedDoctor.id] || { start: 9, end: 17 };
-    const slots: string[] = [];
-    for (let hour = start; hour < end; hour += 1) {
-      slots.push(`${hour.toString().padStart(2, '0')}:00`);
-      slots.push(`${hour.toString().padStart(2, '0')}:30`);
-    }
-    return slots;
-  };
-
-  const isDateAllowedForDoctor = (doctorId: string, date: string) => {
-    if (!date) return true;
-    if (doctorId === 'moldosheva-gulzat-sharshebaevna') {
-      return new Date(`${date}T00:00:00`).getDay() === 6;
-    }
-    if (doctorId === 'kabulova-gulbara-saparalievna') {
-      const day = new Date(`${date}T00:00:00`).getDay();
-      return day >= 1 && day <= 5;
-    }
-    if (doctorId === 'logoped-room') {
-      const day = new Date(`${date}T00:00:00`).getDay();
-      return day === 3 || day === 5;
-    }
-    if (doctorId === 'tolkun-abdysultanovna-esenova' || doctorId === 'iliyasova-zarina-sovetbekovna') {
-      const day = new Date(`${date}T00:00:00`).getDay();
-      return day >= 1 && day <= 6;
-    }
-    if (doctorId === 'mansur-nigmat') {
-      const day = new Date(`${date}T00:00:00`).getDay();
-      return day >= 1 && day <= 6;
-    }
-    return true;
-  };
-
-  const selectedDateAllowed = !selection.doctorId || isDateAllowedForDoctor(selection.doctorId, selection.date);
-
   useEffect(() => {
     let cancelled = false;
+    let requestId = 0;
 
     const loadAvailability = async () => {
-      if (!selection.doctorId || !selection.date || !isDateAllowedForDoctor(selection.doctorId, selection.date)) {
-        setAvailableSlots({});
+      const currentRequest = ++requestId;
+      setAvailableSlots([]);
+      setSlotError(false);
+      if (!selection.doctorId || !selection.date || !selection.serviceId) {
+        setLoadingSlots(false);
         return;
       }
 
       setLoadingSlots(true);
 
       try {
-        const checks = await Promise.all(
-          getTimeSlots().map(async (time) => {
-            const result = await api.checkAvailability(selection.doctorId, selection.date, time);
-            return [time, result.available] as const;
-          })
-        );
-
-        if (!cancelled) {
-          setAvailableSlots(Object.fromEntries(checks));
+        const { slots } = await api.getBookingSlots(selection.doctorId, selection.date, selection.serviceId);
+        if (!cancelled && currentRequest === requestId) {
+          setAvailableSlots(slots);
+          setSelection(current => current.time && !slots.includes(current.time) ? { ...current, time: '' } : current);
         }
       } catch (err) {
         console.error('Availability check failed:', err);
-        if (!cancelled) {
-          setAvailableSlots({});
+        if (!cancelled && currentRequest === requestId) {
+          setSlotError(true);
         }
       } finally {
-        if (!cancelled) {
+        if (!cancelled && currentRequest === requestId) {
           setLoadingSlots(false);
         }
       }
     };
 
     loadAvailability();
+    window.addEventListener('focus', loadAvailability);
 
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', loadAvailability);
     };
-  }, [selection.doctorId, selection.date, selectedDoctor]);
+  }, [selection.doctorId, selection.date, selection.serviceId]);
 
   const handleSubmit = async () => {
     if (!selectedService) return;
@@ -244,6 +199,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
         </div>
       </div>
 
+      {serviceError && <p role="alert">{serviceError}</p>}
       <AnimatePresence mode="wait">
         {step === 1 && (
           <motion.div
@@ -392,29 +348,16 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
                   }}
                   className="group flex items-center gap-6 rounded-[2rem] border-2 border-slate-50 p-4 transition-all hover:border-[#B3D9F5] hover:bg-[#F8FCFF]"
                 >
-                  <div className="h-20 w-20 shrink-0 overflow-hidden rounded-2xl shadow-lg">
-                    <img
-                      src={doctor.photoUrl}
-                      alt={doctor.name}
-                      className="h-full w-full object-cover"
-                      onError={(event) => {
-                        event.currentTarget.style.display = 'none';
-                        event.currentTarget.parentElement?.classList.add('doctor-photo-fallback');
-                      }}
-                    />
-                    <div className="hidden h-full w-full items-center justify-center bg-[#E8F4FD] text-2xl font-black text-[#5AACE6]">
-                      {doctor.name.slice(0, 1)}
-                    </div>
+                  <div className="h-20 w-20 shrink-0 overflow-hidden rounded-2xl shadow-lg has-[>svg]:rounded-full has-[>svg]:shadow-none">
+                    <DoctorAvatar src={doctor.photoUrl} alt={doctor.name} />
                   </div>
                   <div className="flex-1 text-left">
                     <div className="flex flex-wrap items-center gap-2 text-xl font-bold">
                       {doctor.name}
-                      {hasRealDoctorPhoto(doctor) && (
-                        <div className="flex items-center gap-1 rounded-lg bg-yellow-50 px-2 py-0.5 text-sm text-yellow-600">
-                          <Star className="h-3 w-3 fill-current" />
-                          {doctor.rating}
-                        </div>
-                      )}
+                      {doctor.reviewCount > 0 && doctor.rating > 0 && <div className="flex items-center gap-1 rounded-lg bg-yellow-50 px-2 py-0.5 text-sm text-yellow-600">
+                        <Star className="h-3 w-3 fill-current" />
+                        {doctor.rating}
+                      </div>}
                     </div>
                     <div className="text-sm font-bold uppercase text-[#5AACE6]">{doctor.specialty}</div>
                     <div className="mt-1 text-xs text-slate-400">{doctor.schedule}</div>
@@ -480,7 +423,6 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
                     }))
                   }
                 />
-                <p className="text-xs italic text-slate-400">График работы врача: {selectedDoctor?.schedule}</p>
               </div>
 
               <div className="space-y-4">
@@ -492,40 +434,30 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
                   <div className="flex h-48 items-center justify-center rounded-3xl border-2 border-dashed border-slate-100 font-medium text-slate-300">
                     Сначала выберите дату
                   </div>
-                ) : !selectedDateAllowed ? (
-                  <div className="flex h-48 items-center justify-center rounded-3xl border-2 border-dashed border-amber-100 bg-amber-50/50 px-6 text-center font-medium text-amber-700">
-                    {selectedDoctor?.id === 'moldosheva-gulzat-sharshebaevna'
-                      ? 'Этот специалист принимает только по субботам с 10:00 до 16:00. Выберите субботнюю дату.'
-                      : 'Этот специалист принимает с понедельника по пятницу. Выберите будний день.'}
-                  </div>
                 ) : loadingSlots ? (
                   <div className="flex h-48 items-center justify-center rounded-3xl border-2 border-dashed border-slate-100 font-medium text-slate-300">
                     Проверяем доступные слоты...
                   </div>
+                ) : availableSlots.length === 0 ? (
+                  <p role="status" className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
+                    {slotError ? 'Не удалось загрузить время. Выберите дату ещё раз.' : 'На эту дату нет свободного времени. Выберите другую дату.'}
+                  </p>
                 ) : (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-3 gap-2">
-                      {getTimeSlots().map((time) => (
-                        <button
-                          key={time}
-                          onClick={() => setSelection((current) => ({ ...current, time }))}
-                          disabled={availableSlots[time] === false}
-                          className={cn(
-                            'rounded-xl border-2 py-3 text-sm font-bold transition-all',
-                            selection.time === time
-                              ? 'border-[#5AACE6] bg-[#5AACE6] text-white shadow-lg shadow-blue-200'
-                              : 'border-slate-50 text-slate-600 hover:border-[#B3D9F5]',
-                            availableSlots[time] === false &&
-                              'cursor-not-allowed bg-slate-50 text-slate-300 opacity-40 hover:border-slate-50'
-                          )}
-                        >
-                          {time}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="text-xs text-slate-400">
-                      Слоты показывают время начала записи. Если кабинет работает до 18:00, последний слот обычно 17:30.
-                    </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {availableSlots.map((time) => (
+                      <button
+                        key={time}
+                        onClick={() => setSelection((current) => ({ ...current, time }))}
+                        className={cn(
+                          'rounded-xl border-2 py-3 text-sm font-bold transition-all',
+                          selection.time === time
+                            ? 'border-[#5AACE6] bg-[#5AACE6] text-white shadow-lg shadow-blue-200'
+                            : 'border-slate-50 text-slate-600 hover:border-[#B3D9F5]'
+                        )}
+                      >
+                        {time}
+                      </button>
+                    ))}
                   </div>
                 )}
               </div>
@@ -533,7 +465,7 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
 
             <div className="flex justify-end">
               <button
-                disabled={!selection.date || !selection.time || !selectedDateAllowed}
+                disabled={!selection.date || loadingSlots || !availableSlots.includes(selection.time)}
                 onClick={nextStep}
                 className="flex items-center gap-2 rounded-2xl bg-[#1A2B3C] px-8 py-4 font-bold text-white shadow-xl shadow-slate-900/10 transition-all hover:bg-[#2A3B4C] disabled:cursor-not-allowed disabled:opacity-30"
               >
@@ -628,19 +560,8 @@ export const BookingFlow: React.FC<BookingFlowProps> = ({ initialDoctor }) => {
 
             <div className="space-y-6 rounded-3xl border-2 border-white bg-[#F8FCFF] p-8 shadow-lg">
               <div className="flex items-center gap-6 border-b border-blue-50 pb-6">
-                <div className="h-24 w-24 overflow-hidden rounded-2xl shadow-md">
-                  <img
-                    src={selectedDoctor?.photoUrl}
-                    alt=""
-                    className="h-full w-full object-cover"
-                    onError={(event) => {
-                      event.currentTarget.style.display = 'none';
-                      event.currentTarget.parentElement?.classList.add('doctor-photo-fallback');
-                    }}
-                  />
-                  <div className="hidden h-full w-full items-center justify-center bg-[#E8F4FD] text-3xl font-black text-[#5AACE6]">
-                    {selectedDoctor?.name.slice(0, 1)}
-                  </div>
+                <div className="h-24 w-24 shrink-0 overflow-hidden rounded-2xl shadow-md has-[>svg]:rounded-full has-[>svg]:shadow-none">
+                  <DoctorAvatar src={selectedDoctor?.photoUrl} />
                 </div>
                 <div>
                   <p className="text-xs font-bold uppercase tracking-widest text-[#5AACE6]">{selectedDoctor?.specialty}</p>

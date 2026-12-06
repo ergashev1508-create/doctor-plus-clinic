@@ -1,3 +1,5 @@
+import { validateService, overlaps } from './src/lib/services';
+import { BOOKING_TIMES, WEEKDAYS, fitsBookingHours, resolveHours } from './src/lib/booking-hours';
 import cors from "cors";
 import express from "express";
 import session from "express-session";
@@ -176,10 +178,54 @@ async function startServer() {
   });
 
   app.get("/api/doctors", async (_req, res) => {
-    const doctors = (await readStorage()).doctors
-      .slice()
+    const store = await readStorage();
+    const counts = new Map<string, number>();
+    for (const review of store.reviews) {
+      if (review.doctorId) counts.set(review.doctorId, (counts.get(review.doctorId) ?? 0) + 1);
+    }
+    const doctors = store.doctors
+      .map(doctor => ({ ...doctor, reviewCount: counts.get(doctor.id) ?? 0 }))
       .sort((a, b) => b.rating - a.rating || a.name.localeCompare(b.name));
     res.json(doctors);
+  });
+
+  app.get('/api/services', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json((await readStorage()).services.filter(service => service.visible));
+  });
+
+  app.get('/api/admin/services', requireAdmin, async (_req, res) => {
+    const store = await readStorage();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(store.services.map(service => ({ ...service, upcomingAppointments: store.bookings.filter(booking =>
+      (booking.serviceId === service.id || (!booking.serviceId && booking.service === service.name)) &&
+      booking.appointmentDate >= new Date().toISOString().slice(0, 10) && ACTIVE_STATUSES.has(booking.status)
+    ).length })));
+  });
+
+  app.post('/api/admin/services', requireAdmin, async (req, res) => {
+    try {
+      const store = await readStorage();
+      const service = validateService(req.body, store.doctors.map(doctor => doctor.id));
+      service.id = crypto.randomUUID();
+      service.revision = 1;
+      await updateStorage(draft => { draft.services.push(service); });
+      res.status(201).json(service);
+    } catch (error) { res.status(400).json({ error: (error as Error).message }); }
+  });
+
+  app.patch('/api/admin/services/:id', requireAdmin, async (req, res) => {
+    const store = await readStorage();
+    const existing = store.services.find(service => service.id === req.params.id);
+    if (!existing) { res.status(404).json({ error: 'Service not found' }); return; }
+    if (req.body.revision !== existing.revision) { res.status(409).json({ error: 'Service changed by another administrator. Reload and try again.' }); return; }
+    try {
+      const service = validateService({ doctorIds: [], ...existing, ...req.body, id: existing.id }, store.doctors.map(doctor => doctor.id));
+      if (service.amount === existing.amount) service.price = existing.price;
+      service.revision = existing.revision + 1;
+      await updateStorage(draft => { draft.services[draft.services.findIndex(item => item.id === service.id)] = service; });
+      res.json(service);
+    } catch (error) { res.status(400).json({ error: (error as Error).message }); }
   });
 
   app.get("/api/reviews", async (_req, res) => {
@@ -238,30 +284,65 @@ async function startServer() {
     res.status(201).json(review);
   });
 
+  app.get('/api/admin/booking-hours', requireAdmin, async (req, res) => {
+    const doctorId = cleanText(req.query.doctorId);
+    const day = cleanText(req.query.day);
+    const store = await readStorage();
+    if (!store.doctors.some(doctor => doctor.id === doctorId) || (!WEEKDAYS.includes(day) && !isValidDate(day))) {
+      return res.status(400).json({ error: 'Выберите специалиста и день.' });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ ...resolveHours(store.bookingHours, doctorId, day), customized: store.bookingHours.some(rule => rule.doctorId === doctorId && rule.day === day) });
+  });
+
+  app.patch('/api/admin/booking-hours', requireAdmin, async (req, res) => {
+    const doctorId = cleanText(req.body?.doctorId);
+    const day = cleanText(req.body?.day);
+    const { enabled, slots, reset } = req.body ?? {};
+    const store = await readStorage();
+    if (!store.doctors.some(doctor => doctor.id === doctorId) || (!WEEKDAYS.includes(day) && !isValidDate(day)) ||
+      (reset !== true && (typeof enabled !== 'boolean' || !Array.isArray(slots) || slots.length > BOOKING_TIMES.length || !slots.every(slot => BOOKING_TIMES.includes(slot))))) {
+      return res.status(400).json({ error: 'Некорректные параметры графика.' });
+    }
+    const result = await updateStorage(draft => {
+      draft.bookingHours = draft.bookingHours.filter(rule => rule.doctorId !== doctorId || rule.day !== day);
+      if (reset !== true) draft.bookingHours.push({ doctorId, day, enabled, slots: BOOKING_TIMES.filter(slot => slots.includes(slot)) });
+      return resolveHours(draft.bookingHours, doctorId, day);
+    });
+    return res.json({ ...result, customized: reset !== true });
+  });
+
   app.get("/api/availability", async (req, res) => {
     const doctorId = cleanText(req.query.doctorId);
     const date = cleanText(req.query.date);
     const time = cleanText(req.query.time);
 
-    if (!doctorId || !date || !time) {
+    if (!doctorId || !date) {
       res.status(400).json({ error: "Missing availability parameters" });
       return;
     }
 
-    if (!(await ensureDoctorExists(doctorId)) || !isValidDate(date) || !isValidTime(time)) {
+    const store = await readStorage();
+    if (!store.doctors.some(doctor => doctor.id === doctorId) || !isBookingDateAllowed(date) || (time && !isValidTime(time))) {
       res.status(400).json({ error: "Invalid availability parameters" });
       return;
     }
 
-    const taken = (await readStorage()).bookings.some(
+    res.setHeader('Cache-Control', 'no-store');
+    const service = store.services.find(item => item.id === req.query.serviceId);
+    if (!service || !service.visible || !service.bookable || !service.doctorIds?.includes(doctorId) || store.settings.online_booking_enabled === 'false') {
+      res.json(time ? { available: false } : { slots: [] }); return;
+    }
+    const hours = resolveHours(store.bookingHours, doctorId, date);
+    const isAvailable = (slot: string) => fitsBookingHours(hours, slot, service.durationMinutes) && !store.bookings.some(
       (booking) =>
         booking.doctorId === doctorId &&
         booking.appointmentDate === date &&
-        booking.appointmentTime === time &&
+        overlaps(slot, service.durationMinutes, booking.appointmentTime, booking.durationMinutes || 30) &&
         ACTIVE_STATUSES.has(booking.status)
     );
 
-    res.json({ available: !taken });
+    res.json(time ? { available: isAvailable(time) } : { slots: BOOKING_TIMES.filter(isAvailable) });
   });
 
   app.post("/api/appointments", async (req, res) => {
@@ -272,9 +353,7 @@ async function startServer() {
     const patientNotes = cleanText(req.body?.patientNotes);
     const date = cleanText(req.body?.date);
     const time = cleanText(req.body?.time);
-    const serviceName = cleanText(req.body?.serviceName) || "Консультация";
-    const rawServicePrice = Number(req.body?.servicePrice);
-    const servicePrice = Number.isFinite(rawServicePrice) && rawServicePrice >= 0 ? rawServicePrice : 0;
+    const serviceId = cleanText(req.body?.serviceId);
 
     if (!doctorId || !patientName || !patientLastName || !patientPhone || !date || !time) {
       res.status(400).json({ error: "Please fill in all required appointment fields." });
@@ -306,32 +385,28 @@ async function startServer() {
       return;
     }
 
-    const store = await readStorage();
-    const doctor = store.doctors.find((item) => item.id === doctorId);
-    if (!doctor) {
-      res.status(404).json({ error: "Selected doctor was not found." });
-      return;
-    }
-
-    const conflict = store.bookings.some(
-      (booking) =>
-        booking.doctorId === doctorId &&
-        booking.appointmentDate === date &&
-        booking.appointmentTime === time &&
-        ACTIVE_STATUSES.has(booking.status)
-    );
-
-    if (conflict) {
-      res.status(409).json({ error: "This time slot is already taken." });
-      return;
-    }
-
     const now = new Date().toISOString();
     const bookingId = crypto.randomUUID();
     const patientId = `p_${patientPhone.replace(/\D/g, "")}`;
 
-    await updateStorage((draft) => {
+    // Check the current schedule inside the serialized write, not before waiting for it.
+    const failure = await updateStorage((draft) => {
+      if (!draft.doctors.some(item => item.id === doctorId)) return { status: 404, error: 'Selected doctor was not found.' };
+      const service = draft.services.find(item => item.id === serviceId);
+      if (!service?.visible || !service.bookable || draft.settings.online_booking_enabled === 'false') {
+        return { status: 409, error: 'This service is currently unavailable for online booking.' };
+      }
+      if (!service.doctorIds?.includes(doctorId)) return { status: 400, error: 'This doctor does not provide the selected service.' };
+      const hours = resolveHours(draft.bookingHours, doctorId, date);
+      if (!fitsBookingHours(hours, time, service.durationMinutes) || draft.bookings.some(booking =>
+        booking.doctorId === doctorId && booking.appointmentDate === date && ACTIVE_STATUSES.has(booking.status) &&
+        overlaps(time, service.durationMinutes, booking.appointmentTime, booking.durationMinutes || 30)
+      )) return { status: 409, error: 'Это время недоступно. Выберите другое время.' };
+      const serviceName = service.name;
+      const servicePrice = service.amount ?? 0;
       const booking: BookingRecord = {
+        serviceId: service.id,
+        durationMinutes: service.durationMinutes,
         id: bookingId,
         doctorId,
         patientFirstName: patientName,
@@ -376,6 +451,7 @@ async function startServer() {
       draft.notifications.push(notification);
     });
 
+    if (failure) return res.status(failure.status).json({ error: failure.error });
     res.status(201).json({ id: bookingId, status: "success" });
   });
 
@@ -689,7 +765,7 @@ async function startServer() {
     });
   }
 
-  server.listen(PORT, "0.0.0.0", () => {
+  server.listen(PORT, process.env.HOST || "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
 }

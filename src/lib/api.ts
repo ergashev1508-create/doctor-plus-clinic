@@ -1,3 +1,5 @@
+import type { ManagedService } from './services';
+import type { BookingHours } from './booking-hours';
 type RequestOptions = {
   method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
@@ -31,8 +33,23 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
   return response.json() as Promise<T>;
 }
 
+const savedPortraits = new Map([
+  ['kabylov-zhyldyzbek-saparovich', '/doctors/kabylov-zhyldyzbek-saparovich.jpeg'],
+  ['sultangazy-kyzy-nazgul', '/doctors/sultangazy-kyzy-nazgul.webp'],
+  ['kabulova-gulbara-saparalievna', '/doctors/kabulova-gulbara-saparalievna.webp'],
+  ['moldosheva-gulzat-sharshebaevna', '/doctors/moldosheva-gulzat-sharshebaevna.webp'],
+]);
+
 export const api = {
-  getDoctors: async () => request<any[]>("/api/doctors"),
+  getServices: () => request<ManagedService[]>('/api/services'),
+  getAdminServices: () => request<(ManagedService & { upcomingAppointments: number })[]>('/api/admin/services'),
+  saveService: (service: ManagedService) => request<ManagedService>(service.id ? `/api/admin/services/${service.id}` : '/api/admin/services', { method: service.id ? 'PATCH' : 'POST', body: service }),
+  getDoctors: async () => (await request<any[]>("/api/doctors")).map(doctor => {
+    const saved = savedPortraits.get(doctor.id);
+    const legacy = doctor.photoUrl?.startsWith('https://odoctor.kg/') &&
+      doctor.photoUrl.endsWith('/' + doctor.id + '.jpg');
+    return saved && (!doctor.photoUrl || legacy) ? { ...doctor, photoUrl: saved } : doctor;
+  }),
 
   getReviews: async () => request<any[]>("/api/reviews"),
 
@@ -42,10 +59,14 @@ export const api = {
       body: data,
     }),
 
-  checkAvailability: async (doctorId: string, date: string, time: string) => {
-    const params = new URLSearchParams({ doctorId, date, time });
-    return request<{ available: boolean }>(`/api/availability?${params.toString()}`);
+  getBookingSlots: (doctorId: string, date: string, serviceId: string) => {
+    const params = new URLSearchParams({ doctorId, date, serviceId });
+    return request<{ slots: string[] }>(`/api/availability?${params}`);
   },
+  getBookingHours: (doctorId: string, day: string) =>
+    request<BookingHours & { customized: boolean }>(`/api/admin/booking-hours?${new URLSearchParams({ doctorId, day })}`),
+  saveBookingHours: (doctorId: string, day: string, hours: BookingHours | null) =>
+    request<BookingHours & { customized: boolean }>('/api/admin/booking-hours', { method: 'PATCH', body: { doctorId, day, ...(hours ?? { reset: true }) } }),
 
   createAppointment: async (data: any) =>
     request<{ id: string; status: string }>("/api/appointments", {

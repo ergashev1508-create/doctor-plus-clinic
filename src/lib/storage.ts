@@ -31,12 +31,19 @@ export async function readStorage(): Promise<ClinicStore> {
   return readStore();
 }
 
+let pendingWrite = Promise.resolve();
+
 export async function updateStorage<T>(updater: (store: ClinicStore) => T): Promise<T> {
   if (isSupabaseConfigured()) {
-    const store = await readSupabaseStore();
-    const result = updater(store);
-    await writeSupabaseStore(store);
-    return result;
+    const write = pendingWrite.then(async () => {
+      const store = await readSupabaseStore();
+      const previous = structuredClone(store);
+      const result = updater(store);
+      await writeSupabaseStore(store, previous);
+      return result;
+    });
+    pendingWrite = write.then(() => undefined, () => undefined);
+    return write;
   }
 
   return updateStore(updater);

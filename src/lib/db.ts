@@ -1,3 +1,6 @@
+import { seedServices, type ManagedService } from './services';
+import type { BookingHoursRule } from './booking-hours';
+import { repairReviewEncoding } from './review-encoding';
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
@@ -23,6 +26,8 @@ export type ReviewRecord = {
 };
 
 export type BookingRecord = {
+  serviceId?: string;
+  durationMinutes?: number;
   id: string;
   doctorId: string;
   patientFirstName: string;
@@ -64,6 +69,8 @@ export type AdminUserRecord = {
 };
 
 export type ClinicStore = {
+  services: ManagedService[];
+  bookingHours: BookingHoursRule[];
   doctors: DoctorRecord[];
   reviews: ReviewRecord[];
   bookings: BookingRecord[];
@@ -238,6 +245,8 @@ const seedReviews: ReviewRecord[] = [
 ];
 
 export const createSeedStore = (): ClinicStore => ({
+  services: seedServices(),
+  bookingHours: [],
   doctors: seedDoctors,
   reviews: seedReviews,
   bookings: [],
@@ -349,13 +358,15 @@ function normalizeDoctorRecord(doctor: DoctorRecord): DoctorRecord {
 
 export function normalizeStore(store: ClinicStore): ClinicStore {
   const safeStore: ClinicStore = {
+    services: Array.isArray(store.services) ? store.services : seedServices(),
+    bookingHours: Array.isArray(store.bookingHours) ? store.bookingHours : [],
     doctors: Array.isArray(store.doctors) ? store.doctors.map(normalizeDoctorRecord) : [],
     reviews: Array.isArray(store.reviews)
       ? store.reviews.map((review) => ({
           id: cleanString(review.id) || crypto.randomUUID(),
-          author: cleanString(review.author),
+          author: repairReviewEncoding(cleanString(review.author)),
           rating: Number.isFinite(review.rating) ? Math.min(5, Math.max(1, review.rating)) : 5,
-          text: cleanString(review.text),
+          text: repairReviewEncoding(cleanString(review.text)),
           date: cleanString(review.date),
           source: cleanString(review.source) || "Новый",
           doctorId: review.doctorId ? cleanString(review.doctorId) : null,

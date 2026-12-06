@@ -167,67 +167,88 @@ const toAdminUserRow = (admin: AdminUserRecord) => ({
   last_login: admin.lastLogin,
 });
 
-async function deleteTable(table: string, column = "id") {
-  await supabaseRequest(`${table}?${column}=not.is.null`, { method: "DELETE" });
-}
 
-async function insertRows(table: string, rows: unknown[]) {
-  if (rows.length > 0) {
-    await supabaseRequest(table, {
-      method: "POST",
-      body: JSON.stringify(rows),
-    });
+const CONFIG = 'booking_config_v1';
+
+async function readRows(table: string) {
+  const rows: SupabaseRow[] = [];
+  for (;;) {
+    const key = table === 'settings' ? 'key' : 'id';
+    const page = await supabaseRequest<SupabaseRow[]>(table + '?select=*&order=' + key + '&limit=500&offset=' + rows.length);
+    rows.push(...page);
+    if (page.length < 500) return rows;
   }
 }
 
 export async function readSupabaseStore(): Promise<ClinicStore> {
-  const [doctors, reviews, bookings, patients, notifications, adminUsers, settings] = await Promise.all([
-    supabaseRequest<SupabaseRow[]>("doctors?select=*"),
-    supabaseRequest<SupabaseRow[]>("reviews?select=*"),
-    supabaseRequest<SupabaseRow[]>("bookings?select=*"),
-    supabaseRequest<SupabaseRow[]>("patients?select=*"),
-    supabaseRequest<SupabaseRow[]>("notifications?select=*"),
-    supabaseRequest<SupabaseRow[]>("admin_users?select=*"),
-    supabaseRequest<SupabaseRow[]>("settings?select=*"),
-  ]);
-
+  const [doctors, reviews, bookings, patients, notifications, adminUsers, settings] = await Promise.all(
+    ['doctors', 'reviews', 'bookings', 'patients', 'notifications', 'admin_users', 'settings'].map(readRows)
+  );
+  // Keep compatibility with the deployed schema, including appointments made before service IDs existed.
+  const values = Object.fromEntries(settings.map(row => [String(row.key), String(row.value)]));
+  const config = JSON.parse(values[CONFIG] || '{}');
   return normalizeStore({
     doctors: doctors.map(fromDoctorRow),
     reviews: reviews.map(fromReviewRow),
-    bookings: bookings.map(fromBookingRow),
+    bookings: bookings.map(row => {
+      const booking = fromBookingRow(row);
+      const detail = config.appointments?.[booking.id];
+      return detail ? { ...booking, serviceId: detail.serviceId, durationMinutes: detail.durationMinutes } : booking;
+    }),
     patients: patients.map(fromPatientRow),
     notifications: notifications.map(fromNotificationRow),
     adminUsers: adminUsers.map(fromAdminUserRow),
-    settings: Object.fromEntries(settings.map((row) => [String(row.key), String(row.value)])),
+    services: config.services,
+    bookingHours: config.bookingHours,
+    settings: values,
   });
 }
 
-export async function writeSupabaseStore(store: ClinicStore) {
-  const normalized = normalizeStore(store);
+function tables(store: ClinicStore) {
+  const appointments = Object.fromEntries(store.bookings.filter(b => b.serviceId).map(b =>
+    [b.id, { serviceId: b.serviceId, durationMinutes: b.durationMinutes }]
+  ));
+  const settings = { ...store.settings, [CONFIG]: JSON.stringify({
+    services: store.services, bookingHours: store.bookingHours, appointments,
+  }) };
+  return {
+    doctors: store.doctors.map(toDoctorRow),
+    reviews: store.reviews.map(toReviewRow),
+    patients: store.patients.map(toPatientRow),
+    bookings: store.bookings.map(toBookingRow),
+    notifications: store.notifications.map(toNotificationRow),
+    admin_users: store.adminUsers.map(toAdminUserRow),
+    settings: Object.entries(settings).map(([key, value]) => ({ key, value })),
+  };
+}
 
-  await deleteTable("notifications");
-  await deleteTable("bookings");
-  await deleteTable("patients");
-  await deleteTable("reviews");
-  await deleteTable("doctors");
-  await deleteTable("admin_users");
-  await deleteTable("settings", "key");
-
-  await insertRows("doctors", normalized.doctors.map(toDoctorRow));
-  await insertRows("reviews", normalized.reviews.map(toReviewRow));
-  await insertRows("patients", normalized.patients.map(toPatientRow));
-  await insertRows("bookings", normalized.bookings.map(toBookingRow));
-  await insertRows("notifications", normalized.notifications.map(toNotificationRow));
-  await insertRows("admin_users", normalized.adminUsers.map(toAdminUserRow));
-  await insertRows(
-    "settings",
-    Object.entries(normalized.settings).map(([key, value]) => ({ key, value }))
-  );
+export async function writeSupabaseStore(store: ClinicStore, previous?: ClinicStore) {
+  const before = previous && tables(previous);
+  const after = tables(store);
+  const removed: string[] = [];
+  for (const table of Object.keys(after) as (keyof typeof after)[]) {
+    const key = table === 'settings' ? 'key' : 'id';
+    const id = (row: SupabaseRow) => String(row[key]);
+    const old = new Map((before?.[table] || []).map(row => [id(row), JSON.stringify(row)] as const));
+    const changed = after[table].filter(row => {
+      const different = old.get(id(row)) !== JSON.stringify(row);
+      old.delete(id(row));
+      return different;
+    });
+    if (changed.length) {
+      await supabaseRequest(table, {
+        method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+        body: JSON.stringify(changed),
+      });
+    }
+    for (const value of old.keys()) removed.push(table + '?' + key + '=eq.' + encodeURIComponent(value));
+  }
+  // Remove children before parents. Never clear a table on a normal save.
+  for (const path of removed.reverse()) await supabaseRequest(path, { method: 'DELETE' });
 }
 
 export async function initSupabaseStore() {
-  const store = await readSupabaseStore();
-  if (store.doctors.length === 0 || store.adminUsers.length === 0) {
-    await writeSupabaseStore(createSeedStore());
-  }
+  // A partially populated database must never be replaced with demo data.
+  const [doctors, admins] = await Promise.all([readRows('doctors'), readRows('admin_users')]);
+  if (!doctors.length && !admins.length) await writeSupabaseStore(createSeedStore());
 }
