@@ -429,7 +429,7 @@ const PublicSite = () => {
             <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-[#1A2B3C] text-white"><Activity className="size-7" aria-hidden="true" /></span>
             <div className="min-w-0 flex-1">
               <p className="text-xs font-black uppercase text-[#1769a8]">Hemofenix</p>
-              <h3 className="mt-1 text-xl font-black uppercase sm:text-2xl">Плазмаферез</h3>
+              <h3 className="mt-1 text-base min-[375px]:text-xl font-black uppercase sm:text-2xl">Плазмаферез</h3>
               <p className="mt-2 text-sm font-medium text-slate-600">Описание процедуры и запись к специалисту.</p>
             </div>
             <span className="flex w-full items-center justify-between gap-3 text-sm font-black uppercase sm:ml-auto sm:w-auto">
@@ -441,7 +441,7 @@ const PublicSite = () => {
 
       <section id="doctors" className="py-32 bg-white">
         <div className="max-w-7xl mx-auto px-8 mb-16">
-          <h2 className="text-4xl font-black tracking-tighter uppercase mb-2">Наши специалисты</h2>
+          <h2 className="text-3xl sm:text-4xl font-black tracking-tighter uppercase mb-2">Наши специалисты</h2>
           <div className="w-12 h-1 bg-[#5AACE6] rounded-full" />
         </div>
 
@@ -462,27 +462,27 @@ const PublicSite = () => {
           </div>
         </div>
 
-        <div className="max-w-7xl mx-auto px-8 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+        <div className="max-w-7xl mx-auto px-5 sm:px-8 grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
           <AnimatePresence>
             {filteredDoctors.map((doctor) => (
               <motion.div
                 key={doctor.id}
                 layout
-                className="bg-[#F8FCFF] rounded-[3rem] p-8 border-2 border-slate-50 hover:border-[#B3D9F5]/30 transition-all shadow-sm flex flex-col"
+                className="bg-[#F8FCFF] rounded-[3rem] p-5 sm:p-8 border-2 border-slate-50 hover:border-[#B3D9F5]/30 transition-all shadow-sm flex flex-col"
               >
-                <div className="flex items-start gap-5 mb-6">
-                  <div className="w-24 h-24 rounded-[2rem] overflow-hidden shadow-lg shrink-0 has-[>svg]:rounded-full has-[>svg]:shadow-none">
+                <div className="flex flex-wrap items-start gap-4 sm:gap-5 mb-6">
+                  <div className="size-16 sm:size-24 rounded-[2rem] overflow-hidden shadow-lg shrink-0 has-[>svg]:rounded-full has-[>svg]:shadow-none">
                     <DoctorAvatar src={doctor.photoUrl} alt={doctor.name} />
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 mb-2">
+                  <div className="min-w-0 flex-[1_1_11.5rem] sm:flex-1 wrap-anywhere">
+                    <div className="flex flex-wrap items-center gap-2 mb-2">
                       <span className="text-[10px] font-black uppercase text-[#5AACE6] tracking-[0.2em]">{doctor.department}</span>
                       {doctor.reviewCount > 0 && doctor.rating > 0 && <div className="flex items-center gap-1 bg-yellow-50 text-yellow-600 px-2 py-0.5 rounded-lg">
                         <Star className="w-3 h-3 text-yellow-400 fill-current" />
                         <span className="text-xs font-black">{doctor.rating}</span>
                       </div>}
                     </div>
-                    <h3 className="text-2xl font-black leading-tight mb-3">{doctor.name}</h3>
+                    <h3 className="text-xl sm:text-2xl font-black leading-tight mb-3">{doctor.name}</h3>
                     <p className="text-sm font-bold text-slate-500 mb-2">{doctor.specialty}</p>
                     <div className="flex items-center gap-3 text-slate-400">
                       <Clock className="w-4 h-4 text-[#5AACE6]" />
@@ -511,7 +511,7 @@ const PublicSite = () => {
               <ShieldCheck className="w-4 h-4" />
               Безопасная онлайн-запись
             </div>
-            <h2 className="text-5xl font-black tracking-tighter uppercase mb-4">Записаться к врачу</h2>
+            <h2 className="text-3xl sm:text-5xl font-black tracking-tighter uppercase mb-4">Записаться к врачу</h2>
             <p className="text-slate-500 font-medium max-w-xl mx-auto italic">
               Выберите удобное время прямо сейчас. Все данные обрабатываются конфиденциально.
             </p>
@@ -521,10 +521,10 @@ const PublicSite = () => {
       </section>
 
       <section id="prices" className="py-32 bg-[linear-gradient(180deg,#ffffff_0%,#f8fcff_100%)]">
-        <div className="max-w-7xl mx-auto px-8 grid grid-cols-1 md:grid-cols-12 gap-16 items-start">
-          <div className="md:col-span-4 translate-y-10 group">
+        <div className="max-w-7xl mx-auto px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-16 items-start">
+          <div className="lg:col-span-4 lg:translate-y-10 group">
             <div className="sticky top-32 space-y-6">
-              <h2 className="text-5xl font-black tracking-tighter uppercase leading-none">Прайс-лист</h2>
+              <h2 className="text-4xl sm:text-5xl font-black tracking-tighter uppercase leading-none">Прайс-лист</h2>
               <p className="text-slate-500 font-medium">Все цены остались на месте: выберите категорию, чтобы быстро посмотреть нужный раздел.</p>
               <div className="p-8 bg-[linear-gradient(135deg,#eff7ff_0%,#ffffff_100%)] rounded-[2.2rem] border border-[#DDEDFC] shadow-[0_20px_50px_rgba(90,172,230,0.08)]">
                 <p className="text-xs font-black uppercase text-[#5AACE6] tracking-widest mb-4">Уточнение стоимости</p>
@@ -542,23 +542,24 @@ const PublicSite = () => {
             </div>
           </div>
 
-          <div className="md:col-span-8 space-y-5">
+          <div className="lg:col-span-8 min-w-0 space-y-5">
             <div className="rounded-[2rem] border border-[#E3EEF9] bg-white/80 p-3 shadow-[0_18px_45px_rgba(20,45,75,0.04)]">
-              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-2">
                 {priceCategories.map((category) => (
                   <button
                     key={category}
                     type="button"
                     onClick={() => setActivePriceCategory(category)}
+                    aria-pressed={activePriceCategory === category}
                     className={cn(
-                      'rounded-[1.2rem] px-4 py-3 text-left text-[11px] font-black uppercase tracking-[0.12em] transition-all',
+                      'flex items-center justify-between gap-2 rounded-[1.2rem] px-3 py-3 text-left text-xs font-bold uppercase transition-colors',
                       activePriceCategory === category
-                        ? 'bg-[#1A2B3C] text-white shadow-[0_12px_30px_rgba(26,43,60,0.18)]'
-                        : 'bg-[#F8FCFF] text-slate-400 hover:bg-[#EEF7FF] hover:text-[#1A2B3C]'
+                        ? 'bg-[#1A2B3C] text-white'
+                        : 'bg-[#F0F7FD] text-[#1A2B3C] hover:bg-[#DDEDFC]'
                     )}
                   >
-                    {category}
-                    <span className={cn('ml-2 rounded-full px-2 py-0.5 text-[9px]', activePriceCategory === category ? 'bg-white/15 text-white' : 'bg-white text-[#5AACE6]')}>
+                    <span className="wrap-anywhere">{category}</span>
+                    <span className={cn('shrink-0 min-w-6 rounded-full px-1.5 py-1 text-center text-xs', activePriceCategory === category ? 'bg-white/15 text-white' : 'bg-white text-[#145D93]')}>
                       {PRICES.filter((price) => price.category === category).length}
                     </span>
                   </button>
@@ -566,22 +567,22 @@ const PublicSite = () => {
               </div>
             </div>
 
-            <div className="p-7 rounded-[2.4rem] bg-white border border-[#E3EEF9] transition-all shadow-[0_18px_45px_rgba(20,45,75,0.05)]">
-              <h4 className="text-2xl font-black mb-6 border-b border-slate-100 pb-4 flex justify-between items-center gap-4">
-                {activePriceCategory}
-                <span className="shrink-0 rounded-full bg-[#F0F8FF] px-4 py-2 text-[10px] font-black uppercase tracking-widest text-[#5AACE6]">{activePriceItems.length} услуг</span>
+            <div className="p-4 sm:p-7 rounded-[2.4rem] bg-white border border-[#E3EEF9] transition-all shadow-[0_18px_45px_rgba(20,45,75,0.05)]">
+              <h4 className="text-xl sm:text-2xl font-black mb-6 border-b border-slate-100 pb-4 flex flex-wrap justify-between items-center gap-2">
+                <span className="wrap-anywhere">{activePriceCategory}</span>
+                <span className="shrink-0 rounded-full bg-[#F0F8FF] px-4 py-2 text-[10px] font-black uppercase tracking-widest text-[#145D93]">{activePriceItems.length} услуг</span>
               </h4>
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
                 {activePriceItems.map((price) => (
                   <div key={price.name} className="rounded-[1.45rem] border border-slate-100 bg-[linear-gradient(180deg,#ffffff_0%,#fbfdff_100%)] p-4 transition-all hover:-translate-y-0.5 hover:border-[#DDEDFC] hover:bg-white hover:shadow-[0_16px_35px_rgba(20,45,75,0.06)]">
-                    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-4">
-                      <div className="min-w-0">
+                    <div className="flex flex-wrap items-start gap-4">
+                      <div className="min-w-0 flex-[1_1_10rem] wrap-anywhere">
                         <p className="text-[13px] font-black uppercase text-[#1A2B3C] tracking-[0.08em] leading-snug">{price.name}</p>
-                        <p className="mt-2 line-clamp-2 text-[11px] font-bold leading-relaxed text-slate-400">{price.description}</p>
+                        <p className="mt-2 line-clamp-2 text-xs font-medium leading-relaxed text-slate-600">{price.description}</p>
                       </div>
-                      <div className="min-w-[112px] rounded-2xl bg-[#F0F8FF] px-4 py-3 text-right ring-1 ring-[#DDEDFC]">
+                      <div className="max-w-full min-w-[112px] rounded-2xl bg-[#F0F8FF] px-4 py-3 text-left sm:text-right ring-1 ring-[#DDEDFC]">
                         <p className="text-lg font-black leading-none text-[#1A2B3C]">{price.price}</p>
-                        <p className="mt-1 text-[9px] font-black uppercase tracking-widest text-[#5AACE6]">{price.duration}</p>
+                        <p className="mt-1 text-xs font-bold uppercase text-[#145D93]">{price.duration}</p>
                       </div>
                     </div>
                   </div>
@@ -592,34 +593,34 @@ const PublicSite = () => {
         </div>
       </section>
 
-      <section id="reviews" className="py-32 bg-[#1A2B3C] text-white">
-        <div className="max-w-7xl mx-auto px-8">
-          <div className="flex flex-col md:flex-row justify-between items-end mb-20 gap-8">
-            <div>
-              <h2 className="text-6xl font-black tracking-tighter uppercase mb-4">
+      <section id="reviews" className="pt-28 pb-16 md:py-32 bg-[#1A2B3C] text-white">
+        <div className="max-w-7xl mx-auto px-5 sm:px-8">
+          <div className="flex flex-col lg:flex-row justify-between lg:items-end mb-8 md:mb-20 gap-8">
+            <div className="min-w-0">
+              <h2 className="text-4xl min-[375px]:text-[2.75rem] sm:text-6xl leading-[1.05] font-black uppercase mb-4">
                 Отзывы
                 <br />
                 <span className="text-[#5AACE6]">наших пациентов</span>
               </h2>
-              <p className="text-slate-400 font-medium max-w-md">Нам важно мнение каждого пациента. Отзывы помогают улучшать сервис каждый день.</p>
+              <p className="text-slate-300 font-medium max-w-md">Нам важно мнение каждого пациента. Отзывы помогают улучшать сервис каждый день.</p>
             </div>
-            <div className="flex items-center gap-8">
+            <div className="grid grid-cols-[0.9fr_1px_1.1fr] sm:flex items-start sm:items-center gap-2 sm:gap-8 lg:shrink-0">
               <div className="text-center">
                 <p className="text-5xl font-black">{CLINIC_INFO.rating}</p>
-                <p className="text-[10px] font-black uppercase text-slate-500 tracking-widest mt-1">Средняя оценка</p>
+                <p className="text-[11px] font-bold uppercase text-slate-300 mt-1">Средняя оценка</p>
               </div>
-              <div className="h-12 w-[1px] bg-slate-700" />
+              <div className="h-12 w-px self-center bg-slate-600" />
               <div className="text-center">
                 <p className="text-5xl font-black">{Math.max(reviews.length, CLINIC_INFO.reviewsCount)}+</p>
-                <p className="text-[10px] font-black uppercase text-slate-500 tracking-widest mt-1">Опубликованных отзывов</p>
+                <p className="text-[11px] font-bold uppercase text-slate-300 mt-1">Опубликованных отзывов</p>
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-20">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8 md:mb-20 empty:hidden">
             {displayedReviews.map((review, index) => (
-              <div key={review.id || index} className="bg-white/5 border border-white/10 p-10 rounded-[3rem] hover:bg-white/10 transition-all flex flex-col gap-6">
-                <div className="flex justify-between items-start">
+              <div key={review.id || index} className="bg-white/5 border border-white/10 p-6 sm:p-10 rounded-[3rem] hover:bg-white/10 transition-all flex flex-col gap-6 wrap-anywhere">
+                <div className="flex flex-wrap gap-2 justify-between items-start">
                   <div className="flex items-center gap-4">
                     <div className="w-12 h-12 rounded-full bg-[#5AACE6] flex items-center justify-center font-black">
                       {review.author[0]}
@@ -656,9 +657,9 @@ const PublicSite = () => {
       </section>
 
       <section id="contacts" className="py-32 bg-white">
-        <div className="max-w-7xl mx-auto px-8 grid grid-cols-1 lg:grid-cols-12 gap-12 items-stretch">
-          <div className="lg:col-span-5 bg-[#F8FCFF] rounded-[3rem] p-12 border-2 border-slate-50 border-dashed space-y-12">
-            <h2 className="text-5xl font-black tracking-tighter uppercase mb-8">Контакты</h2>
+        <div className="max-w-7xl mx-auto px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-12 items-stretch wrap-anywhere">
+          <div className="lg:col-span-5 bg-[#F8FCFF] rounded-[3rem] p-5 sm:p-12 border-2 border-slate-50 border-dashed space-y-12">
+            <h2 className="text-4xl sm:text-5xl font-black tracking-tighter uppercase mb-8">Контакты</h2>
             <div className="space-y-8">
               <div className="flex items-start gap-6">
                 <div className="w-12 h-12 bg-white rounded-2xl shadow-sm border border-slate-100 flex items-center justify-center text-[#5AACE6] shrink-0">
@@ -702,7 +703,7 @@ const PublicSite = () => {
               <div className="absolute bottom-16 right-16 w-40 h-40 rounded-full bg-[#D9EEFB]" />
               <div className="absolute inset-x-10 top-24 bottom-24 rounded-[2.5rem] border border-white/70 bg-white/40 backdrop-blur-sm" />
             </div>
-            <div className="relative h-full p-10 md:p-14 flex flex-col justify-between gap-10">
+            <div className="relative h-full p-5 sm:p-10 md:p-14 flex flex-col justify-between gap-10">
               <div className="max-w-xl">
                 <div className="inline-flex items-center gap-2 bg-white text-[#5AACE6] px-4 py-2 rounded-full text-xs font-black uppercase tracking-widest mb-6 shadow-sm">
                   <MapPin className="w-4 h-4" />
